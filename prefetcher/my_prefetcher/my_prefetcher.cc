@@ -10,9 +10,11 @@ uint32_t my_prefetcher::prefetcher_cache_operate(champsim::address addr, champsi
                                                 uint32_t metadata_in)
 {
   // TODO: LAB 3 PART 3
+  return metadata_in;
 }
 
 uint32_t my_prefetcher::prefetcher_cache_fill(champsim::address addr, long set, long way, uint8_t prefetch, champsim::address evicted_addr, uint32_t metadata_in)
 {
   // TODO: LAB 3 PART 3
+  return metadata_in;
 }
