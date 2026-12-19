@@ -1,0 +1,60 @@
+{
+  "instructions": 100000000,
+  "cycles": 112006657,
+  "ipc": 0.8928040768148272,
+  "metadata": {
+    "version": 1,
+    "project": "proj3-prefetch",
+    "metric": "cpu_ipc",
+    "prefetcher": "next_line",
+    "configuration": {
+      "num_cores": 1,
+      "block_size": 64,
+      "page_size": 4096,
+      "ooo_cpu": [
+        {
+          "frequency": 4000,
+          "rob_size": 352,
+          "branch_predictor": "bimodal",
+          "btb": "basic_btb",
+          "mispredict_penalty": 15
+        }
+      ],
+      "L1I": {
+        "sets": 64,
+        "ways": 8,
+        "mshr_size": 16,
+        "max_tag_check": 1,
+        "max_fill": 1,
+        "prefetcher": "no",
+        "replacement": "lru"
+      },
+      "L1D": {
+        "sets": 64,
+        "ways": 12,
+        "mshr_size": 16,
+        "max_tag_check": 1,
+        "max_fill": 1,
+        "prefetcher": "next_line",
+        "replacement": "lru"
+      },
+      "L2C": {
+        "sets": 2048,
+        "ways": 16,
+        "mshr_size": 20,
+        "max_tag_check": 4,
+        "max_fill": 4,
+        "prefetcher": "no",
+        "replacement": "lru",
+        "lower_level": "DRAM"
+      },
+      "physical_memory": {
+        "name": "DRAM"
+      }
+    },
+    "warmup_instructions": 20000000,
+    "simulation_instructions": 100000000,
+    "source_sha256": "225dffb036a3f498984bd6bbd699366e1966227f8a0428beff5fab55ee262985",
+    "trace_sha256": "2f60a377c365b23c72569e870324978cedf9c805d67373d7c595c8e9517cb7ad"
+  }
+}
