@@ -1,0 +1,35 @@
+{
+"executable_name": "champsim_my_prefetcher",
+"num_cores": 1,
+"L1I": {
+"sets": 64,
+"ways": 8,
+"mshr_size": 16,
+"max_tag_check": 1,
+"max_fill": 1,
+"prefetcher": "no",
+"replacement": "lru"
+},
+"L1D": {
+"sets": 64,
+"ways": 12,
+"mshr_size": 16,
+"max_tag_check": 1,
+"max_fill": 1,
+"prefetcher": "my_prefetcher",
+"replacement": "lru"
+},
+"L2C": {
+"sets": 2048,
+"ways": 16,
+"mshr_size": 20,
+"max_tag_check": 4,
+"max_fill": 4,
+"prefetcher": "no",
+"replacement": "lru",
+"lower_level": "DRAM"
+},
+"physical_memory": {
+"name": "DRAM"
+}
+}

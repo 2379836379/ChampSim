@@ -187,48 +187,25 @@ L2 的需求 LOAD miss 增加，但预取及写分配相关缺失显著减少，
 
 | 版本 | 源码 | stats | 模拟日志 | trace |
 |---|---|---|---|---|
-| Reference | [reference.cc](reference.cc) | [reference.stats.json](results/reference.stats.json) | [reference.log](results/reference.log) | [reference metadata](traces/reference.champsimtrace.xz.json) |
-| 1a | [student-1a.cc](student-1a.cc) | [student.stats1a.json](results/student.stats1a.json) | [student1a.log](results/student1a.log) | [1a metadata](traces/student.champsimtrace1a.xz.json) |
-| 1b | [student-1b.cc](student-1b.cc) | [student.stats1b.json](results/student.stats1b.json) | [student1b.log](results/student1b.log) | [1b metadata](traces/student.champsimtrace1b.xz.json) |
-| 1c | [student-1c.cc](student-1c.cc) | [student.stats1c.json](results/student.stats1c.json) | [student1c.log](results/student1c.log) | [1c metadata](traces/student.champsimtrace1c.xz.json) |
-| 2 | [student-2.cc](student-2.cc) | [student.stats2.json](results/student.stats2.json) | [student2.log](results/student2.log) | [2 metadata](traces/student.champsimtrace2.xz.json) |
+| Reference | reference.cc | reference.stats.json | reference.log | reference.champsimtrace.xz.json |
+| 1a | student-1a.cc | student.stats1a.json | student1a.log | student.champsimtrace1a.xz.json |
+| 1b | student-1b.cc | student.stats1b.json | student1b.log | student.champsimtrace1b.xz.json |
+| 1c | student-1c.cc | student.stats1c.json | student1c.log | student.champsimtrace1c.xz.json |
+| 2 | student-2.cc | student.stats2.json | student2.log | student.champsimtrace2.xz.json |
 
 
 ### 8.1 原始计数与派生 CSV
 
-本次新增的 [report-data](report-data/) 保存以下结果：
+report-data 保存以下结果：
 
-- [summary.csv](report-data/summary.csv)：各版本 ROI 长度、实测退休指令数、周期、加速比、IPC、L1D/L2C LOAD hits/misses/miss_merge/访问数/缺失率、DRAM RQ 原始分项与合计。
-- [raw_counters.csv](report-data/raw_counters.csv)：L1D/L2C 各请求类型的原始 hit、miss、miss_merge，辅助预取及延迟计数、DRAM 各通道计数、core 指令与周期。缓存数组逐核心保留，DRAM 逐通道保留。
-- [comparisons.csv](report-data/comparisons.csv)：相邻版本增量加速比，以及周期、指令、LOAD miss 和 DRAM 请求的百分比变化。
-- [provenance.csv](report-data/provenance.csv)：输入文件路径、stats 和 trace 哈希、采集二进制与 tracer 哈希、当前版本源码/Makefile/硬件 JSON 哈希。
+- summary.csv：各版本 ROI 长度、实测退休指令数、周期、加速比、IPC、L1D/L2C LOAD hits/misses/miss_merge/访问数/缺失率、DRAM RQ 原始分项与合计。
+- raw_counters.csv：L1D/L2C 各请求类型的原始 hit、miss、miss_merge，辅助预取及延迟计数、DRAM 各通道计数、core 指令与周期。缓存数组逐核心保留，DRAM 逐通道保留。
+- comparisons.csv：相邻版本增量加速比，以及周期、指令、LOAD miss 和 DRAM 请求的百分比变化。
+- provenance.csv：输入文件路径、stats 和 trace 哈希、采集二进制与 tracer 哈希、当前版本源码/Makefile/硬件 JSON 哈希。
 
 ### 8.2 make check
 - results/student-check1a.log
 - results/student-check1b.log
 - results/student-check1c.log
 - results/student-check2.log
-
-### 8.3 复测方法
-
-复测 1a/1b/1c 时同步替换源码、trace 名称、metadata 路径和结果名称。
-
-```bash
-cd "$CHAMPSIM_ROOT/lab3-part4-starter"
-cp student-2.cc student.cc
-make -B bin/telemetry_student
-make check
-
-python3 capture_trace.py --pin-root "$PIN_ROOT" \
-  --tracer tracer/obj-intel64/champsim_tracer.so \
-  --output traces/student-2-rerun.champsimtrace.xz -- \
-  ./bin/telemetry_student --times 512 --devices 64 --seed 123 --pattern stress
-
-N_STUDENT=$(python3 -c 'import json; print(json.load(open("traces/student-2-rerun.champsimtrace.xz.json"))["roi_instructions"])')
-"$CHAMPSIM_ROOT/bin/champsim_part4" --warmup-instructions 0 \
-  --simulation-instructions "$N_STUDENT" \
-  --json results/student-2-rerun.stats.json \
-  traces/student-2-rerun.champsimtrace.xz > results/student-2-rerun.log
-```
-
 

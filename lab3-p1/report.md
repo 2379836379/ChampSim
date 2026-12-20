@@ -1,3 +1,7 @@
+# Report
+
+逾期两天提交，分配两天 slip day
+
 # Lab 3 Part 1 
 
 ## 1. 容量分配
@@ -123,25 +127,23 @@ set_index = (address >> 6) & (sets - 1)
 
 | 配置文件 | L1D sets × ways | L2C sets × ways | 使用的 trace | p1/ 中的结果文件前缀 |
 |---|---:|---:|---|---|
-| [lab3_config.json](lab3_config.json) | 64 × 12 | 2048 × 16 | cache-capacity、cache-conflict | baseline_capacity、baseline_conflict |
-| [lab3_config-1.3B.json](lab3_config-1.3B.json) | 256 × 11 | 2048 × 15 | cache-capacity | 1.3B_capacity |
-| [lab3_config-1.3C.json](lab3_config-1.3C.json) | 256 × 27 | 2048 × 13 | cache-capacity | 1.3C_capacity |
-| [lab3_config-1.4A.json](lab3_config-1.4A.json) | 128 × 6 | 2048 × 16 | cache-conflict | 1.4A_conflict |
-| [lab3_config-1.4C.json](lab3_config-1.4C.json) | 32 × 24 | 2048 × 16 | cache-conflict | 1.4C_conflict |
+| lab3_config.json | 64 × 12 | 2048 × 16 | cache-capacity、cache-conflict | baseline_capacity、baseline_conflict |
+| lab3_config-1.3B.json | 256 × 11 | 2048 × 15 | cache-capacity | 1.3B_capacity |
+| lab3_config-1.3C.json | 256 × 27 | 2048 × 13 | cache-capacity | 1.3C_capacity |
+| lab3_config-1.4A.json | 128 × 6 | 2048 × 16 | cache-conflict | 1.4A_conflict |
+| lab3_config-1.4C.json | 32 × 24 | 2048 × 16 | cache-conflict | 1.4C_conflict |
 
 每个结果前缀均对应一份 .txt 原始 stdout 和一份 .json 原始统计。五份配置已通过 JSON 解析与参数核对：容量分配均满足 L1D + L2C = 2096 KiB；相联度方案均保持 L1D = 48 KiB、L2C = 2048 KiB；L1I、CPU、预取与替换策略等公共设置相同。
 
 | 其他材料 | 用途 |
 |---|---|
-| [report.md](report.md) | 实验结果与分析 |
-| [report-data/summary.csv](report-data/summary.csv) | 六组 CPU cycles、IPC 和相对性能 |
-| [report-data/cache_metrics.csv](report-data/cache_metrics.csv) | L1D、L2C 和 DTLB 的 LOAD 计数、miss rate、MPKI 与实测 miss latency |
-| [report-data/configurations_inferred.csv](report-data/configurations_inferred.csv) | sets/ways/容量、MSHR 和默认 hit/fill 延迟整理表 |
-| [report-data/validation.csv](report-data/validation.csv) | 预热、ROI 长度、运行完成与文本/JSON 一致性核验 |
-| [analyze.py](analyze.py) | 提取、校验原始结果并生成 CSV 的脚本 |
-| [p1/](p1/) | 六组原始 stdout 和统计 JSON |
-
-configurations_inferred.csv 是补充配置文件之前生成的表，字段仍保留 inferred 和原证据来源标记；其中 sets、ways、容量与 MSHR 现已逐项核对，与提交的五份 JSON 一致。hit/fill 延迟仍由当前源码默认规则计算，原始运行日志未直接打印这些参数。
+| report.md | 实验结果与分析 |
+| report-data/summary.csv | 六组 CPU cycles、IPC 和相对性能 |
+| report-data/cache_metrics.csv | L1D、L2C 和 DTLB 的 LOAD 计数、miss rate、MPKI 与实测 miss latency |
+| report-data/configurations_inferred.csv | sets/ways/容量、MSHR 和默认 hit/fill 延迟整理表 |
+| report-data/validation.csv | 预热、ROI 长度、运行完成与文本/JSON 一致性核验 |
+| analyze.py | 提取、校验原始结果并生成 CSV 的脚本 |
+| p1/ | 六组原始 stdout 和统计 JSON |
 
 ## 6. 结论
 

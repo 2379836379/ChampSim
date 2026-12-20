@@ -1,0 +1,51 @@
+{
+  "purpose": "Analysis of eight supplied logs; no simulation or build was run to create this report.",
+  "repository_revision_at_analysis": "04aac14bd01440dfeffa2f4cf5627f5f5a17ebaa",
+  "historical_simulator_revision": null,
+  "historical_build_configurations": null,
+  "historical_trace_hashes_and_start_positions": null,
+  "historical_custom_source_revision": null,
+  "prefetcher_identity_source": "Supplied filenames; the logs do not fully identify the compiled modules or source revision.",
+  "reused_baselines": "Six p3 logs are byte-identical to lab3-p2/p2; per-log hashes and comparison checks are in experiment-validation.json. This verifies copied results, not historical platform equivalence.",
+  "configuration_status": {
+    "observed_snapshots": "Current files copied byte-for-byte; not recovered historical run configurations.",
+    "part2_reference_files": "Copied Part 2 reference configurations; Part 2 provenance explicitly does not verify them as historical build configurations.",
+    "reference_files": "New configurations derived from lab3-auto-run.py DEFAULT_CONFIG; not used to produce the supplied logs.",
+    "current_default_discrepancy": "observed_lab3_config3.json omits ooo_cpu. Current defaults.hpp and observed_core_inst.cc.inc use hashed_perceptron; lab3-auto-run.py DEFAULT_CONFIG uses bimodal. Historical logs do not prove which branch predictor produced each run.",
+    "strict_shared_platform_verified": false
+  },
+  "snapshot_sources": {
+    "observed_lab3_config3.json": "lab3_config3.json",
+    "observed_lab3_part3.sh": "lab3_part3.sh",
+    "observed_core_inst.cc.inc": ".csconfig/core_inst.cc.inc",
+    "part2_reference_no.json": "lab3-p2/lab3_config-2-no.json",
+    "part2_reference_next_line.json": "lab3-p2/lab3_config-2-next_line.json",
+    "part2_reference_ip_stride.json": "lab3-p2/lab3_config-2-ip_stride.json"
+  },
+  "configuration_artifacts_sha256": {
+    "configs/observed_core_inst.cc.inc": "75b1dccb95348cefd4ae46adc9140a6c509dddda6dfa1bba8c6ea936422cca08",
+    "configs/observed_lab3_config3.json": "942d06adc9b17b9ffab07ae9c90c6ee32f17755c34f9a2970259734bb368954b",
+    "configs/observed_lab3_part3.sh": "742011ed741d934d56b4d96de9aed29482217e2e5dd38e8869e992e057c7a684",
+    "configs/part2_reference_ip_stride.json": "6cf097a661261d88544569638f6b2c667f3cb0baf66535ae15b13fdbe66f75be",
+    "configs/part2_reference_next_line.json": "6fd1104e977606ed9a235ff8834626e95083524bb3f346104a5f0d41a8ca71f1",
+    "configs/part2_reference_no.json": "097f812af5e179b7ad9fbd7480aaa73728350edf24aaa44db98d430ff6f9bdb8",
+    "configs/reference_ip_stride.json": "4f4ef46659421f457064a488c47dd6ce19ab85f026fe62a4896625c61486e202",
+    "configs/reference_my_prefetcher.json": "32ffbeaf9fa7ccf8f7b6f055cae9c112580f5f2ac601d422042f497ce6545e02",
+    "configs/reference_next_line.json": "5b0bf529f8e3992029e329e2f100513c1f922036b3e348523a5a812616fbad6e",
+    "configs/reference_no.json": "01b88a5e7351ae91d2947755bf275d1bb1b39ff3e9c132847eb416a90277061f"
+  },
+  "current_source_files_sha256": {
+    "prefetcher/my_prefetcher/my_prefetcher.h": "e2e0d3d2dcbac5a3f800e60c9a36911cfdae769681d5f769608c077643202115",
+    "prefetcher/my_prefetcher/my_prefetcher.cc": "15f296fdcb881f5ad58eade984c88501f7dcd962bcb935b082b3cc79447665c2",
+    "prefetcher/next_line/next_line.cc": "a17acaceb56b8831f2003cba89f79f85d31d30044db32e651582e9e8ec382b33",
+    "prefetcher/ip_stride/ip_stride.cc": "3e4278abec98bdd2cf9a98f0c0cd417c712db997462e17123c47820b1f314c5e",
+    "prefetcher/ip_stride/ip_stride.h": "2cacd9eda9ed1c6bded8ba151c91fd1e38625df7cd50c4abf04d5e477cde61c2",
+    "inc/defaults.hpp": "aa9cf5dd2278930754833f3085cdc4e48e4be2a1c4ed91361b26dd48f88641e2",
+    "src/cache.cc": "5ee8708e9bce73940bb2a53d564168996d05d9a6943cf8d4911d8dc1d1a756de",
+    "lab3-auto-run.py": "94641e8f634685cdf7270a6d977893a423f2787173594c965096ee02cbdb53ee"
+  },
+  "current_trace_files_sha256": {
+    "traces/shell_sort.champsimtrace.xz": "4b101c6010e25a2ca74bd4ae1f0a236f884f28d4d317a08ef870df1f57036642",
+    "traces/gemm.champsimtrace.xz": "9a098d33d1f76561b2e35e954051a559b133cc2e595766cd7bd13f3282c89ba9"
+  }
+}

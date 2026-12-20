@@ -47,13 +47,10 @@ Speedup           = 当前配置 IPC / 同一工作负载的 no 配置 IPC
 
 | 文件或目录 | 内容 |
 |---|---|
-| [p2/](p2/) | 用户提供的六份原始日志，内容保持不变 |
-| [raw_counters.csv](raw_counters.csv) | 严格使用课程要求的七列，六组原始整数计数 |
-| [metrics.csv](metrics.csv) | 六组 IPC、Accuracy、Coverage estimate、Speedup，小数比例 |
-| [supporting_counters.csv](supporting_counters.csv) | LOAD、MISS_MERGE、预取请求、L2C 流量及日志平均延迟等辅助证据 |
-| [validation.json](validation.json) | 完成状态、指令长度、计数校验、主要字段行号和六份日志的 SHA-256 |
-| [analyze.py](analyze.py) | 仅依赖 Python 标准库的提取与计算脚本 |
-| [provenance.json](provenance.json) | 分析时 revision、当前相关源码和 trace 的 SHA-256，以及历史信息缺失声明 |
-| [lab3_config-2-no.json](lab3_config-2-no.json) | no 参考配置 |
-| [lab3_config-2-next_line.json](lab3_config-2-next_line.json) | next_line 参考配置 |
-| [lab3_config-2-ip_stride.json](lab3_config-2-ip_stride.json) | ip_stride 参考配置 |
+| p2/ | 用户提供的六份原始日志，内容保持不变 |
+| raw_counters.csv | 严格使用课程要求的七列，六组原始整数计数 |
+| metrics.csv | 六组 IPC、Accuracy、Coverage estimate、Speedup，小数比例 |
+| supporting_counters.csv | LOAD、MISS_MERGE、预取请求、L2C 流量及日志平均延迟等辅助证据 |
+| lab3_config-2-no.json | no 参考配置 |
+| lab3_config-2-next_line.json | next_line 参考配置 |
+| lab3_config-2-ip_stride.json | ip_stride 参考配置 |

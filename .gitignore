@@ -33,3 +33,5 @@ compile_commands.json
 
 .auto-run
 hard_workload
+.auto-run-p3
+
