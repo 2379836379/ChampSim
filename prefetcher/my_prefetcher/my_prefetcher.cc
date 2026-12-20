@@ -1,6 +1,5 @@
 #include "my_prefetcher.h"
 
-#include <algorithm>
 #include <limits>
 
 #include "cache.h"
@@ -11,10 +10,12 @@ void my_prefetcher::prefetcher_initialize()
   feedback_time = intern_->current_time;
 }
 
+uint64_t my_prefetcher::region(uint64_t block) { return block / (REGION_BYTES / BLOCK_SIZE); }
+
 auto my_prefetcher::pending(uint64_t block, time_point now) -> request_entry*
 {
   auto* entry = find(requests, block);
-  // Accepted requests can hit/merge and never produce their own fill callback.
+  // Queue acceptance can result in a hit/merge without a fill callback.
   if (entry != nullptr && (now - entry->last_used) / intern_->clock_period > REQUEST_LIFETIME) {
     entry->valid = false;
     return nullptr;
@@ -24,7 +25,6 @@ auto my_prefetcher::pending(uint64_t block, time_point now) -> request_entry*
 
 auto my_prefetcher::resident(uint64_t block) -> line_entry*
 {
-  // The shared L1D uses block-number indexing; retain the fill callback's way.
   const auto first = static_cast<std::size_t>(block % intern_->NUM_SET) * intern_->NUM_WAY;
   for (std::size_t way = 0; way < intern_->NUM_WAY; ++way)
     if (auto& line = lines.at(first + way); line.valid && line.block == block)
@@ -32,74 +32,69 @@ auto my_prefetcher::resident(uint64_t block) -> line_entry*
   return nullptr;
 }
 
-bool my_prefetcher::remember(context_entry& entry, uint64_t block, time_point now)
+void my_prefetcher::append(history_entry& entry, uint64_t block, time_point now, bool unique)
 {
-  entry.last_used = now;
-  if (entry.size != 0) {
-    const auto& last = entry.history[(entry.head + HISTORY_SIZE - 1) % HISTORY_SIZE];
-    // Byte accesses to one cache line are not new stride/history observations.
-    if (last.block == block)
-      return false;
-
-    const auto gap = std::clamp<int64_t>((now - last.time) / intern_->clock_period, 1, 4096);
-    entry.interval_cycles = entry.interval_cycles == 0 ? gap : (3 * entry.interval_cycles + gap) / 4;
-    const auto stride = static_cast<int64_t>(block) - static_cast<int64_t>(last.block);
-    if (stride >= -MAX_DELTA && stride <= MAX_DELTA) {
-      entry.stride_confidence = stride == entry.stride ? std::min(entry.stride_confidence + 1, 7u) : 1;
-      entry.stride = stride;
-    } else {
-      entry.stride_confidence = 0;
+  if (unique) {
+    auto end = entry.history.begin() + static_cast<std::ptrdiff_t>(entry.size);
+    auto old = std::find_if(entry.history.begin(), end, [block](const auto& h) { return h.block == block; });
+    if (old != end) {
+      std::move(old + 1, end, old);
+      --entry.size;
     }
   }
-  entry.history[entry.head] = {block, now};
-  entry.head = (entry.head + 1) % HISTORY_SIZE;
-  entry.size = std::min(entry.size + 1, HISTORY_SIZE);
-  return true;
+  if (entry.size == HISTORY_SIZE) {
+    std::move(entry.history.begin() + 1, entry.history.end(), entry.history.begin());
+    --entry.size;
+  }
+  entry.history[entry.size++] = {block, now};
 }
 
-void my_prefetcher::train(context_entry& entry, uint64_t block, time_point demand_time, duration latency)
+void my_prefetcher::remember(uint64_t block, uint64_t pc, time_point now)
 {
-  if (latency <= duration::zero())
-    return;
+  if (pc != 0)
+    append(touch(pc_history, pc, now), block, now, false);
+  append(touch(page_history, region(block), now), block, now, true);
+}
 
-  if (entry.total >= 63) {
+void my_prefetcher::train(delta_entry& entry, const history_entry& history, uint64_t block, time_point demand_time, duration latency)
+{
+  if (++entry.total == 15) {
     entry.total /= 2;
     for (auto& delta : entry.deltas)
       delta.count /= 2;
   }
-  ++entry.total;
-
   const auto cutoff = demand_time - latency;
-  std::array<int64_t, DELTA_COUNT> trained{};
+  std::array<int64_t, HISTORY_SIZE> trained{};
   std::size_t count = 0;
-  // Prefer the most recent eligible triggers, counting each delta only once.
-  for (std::size_t i = 0; i < entry.size && count < trained.size(); ++i) {
-    const auto& history = entry.history[(entry.head + HISTORY_SIZE - 1 - i) % HISTORY_SIZE];
-    if (history.time > cutoff)
+  for (std::size_t i = history.size; i > 0; --i) {
+    const auto& trigger = history.history[i - 1];
+    if (trigger.time > cutoff)
       continue;
-    const auto delta = static_cast<int64_t>(block) - static_cast<int64_t>(history.block);
-    if (delta == 0 || delta < -MAX_DELTA || delta > MAX_DELTA || std::find(trained.begin(), trained.begin() + count, delta) != trained.begin() + count)
+    const auto delta = static_cast<int64_t>(block) - static_cast<int64_t>(trigger.block);
+    // Paper's signed 13-bit, cache-line delta. Never predict the trigger itself.
+    if (delta == 0 || delta < -4096 || delta > 4095 || std::find(trained.begin(), trained.begin() + count, delta) != trained.begin() + count)
       continue;
     trained[count++] = delta;
-
-    auto slot = std::find_if(entry.deltas.begin(), entry.deltas.end(), [delta](const auto& item) { return item.count != 0 && item.delta == delta; });
+    auto slot = std::find_if(entry.deltas.begin(), entry.deltas.end(), [delta](const auto& d) { return d.count != 0 && d.delta == delta; });
     if (slot == entry.deltas.end()) {
-      slot = std::min_element(entry.deltas.begin(), entry.deltas.end(), [](const auto& lhs, const auto& rhs) { return lhs.count < rhs.count; });
+      slot = std::min_element(entry.deltas.begin(), entry.deltas.end(), [](const auto& a, const auto& b) { return a.count < b.count; });
       *slot = {delta, 0};
     }
-    ++slot->count;
+    slot->count = std::min(slot->count + 1, 15u);
   }
 }
 
 void my_prefetcher::learn(uint64_t block, uint64_t pc, time_point demand_time, duration latency)
 {
-  // Never recreate an evicted context merely to train a delayed fill.
+  if (latency <= duration::zero())
+    return;
+  const auto now = intern_->current_time;
+  // HT and DT have independent lifetimes. Do not restore evicted histories.
   if (pc != 0)
-    if (auto* entry = find(pc_table, pc); entry != nullptr)
-      train(*entry, block, demand_time, latency);
-  const auto page = champsim::page_number{champsim::address{champsim::block_number{block}}}.to<uint64_t>();
-  if (auto* entry = find(page_table, page); entry != nullptr)
-    train(*entry, block, demand_time, latency);
+    if (auto* history = find(pc_history, pc); history != nullptr)
+      train(touch(pc_deltas, pc, now), *history, block, demand_time, latency);
+  if (auto* history = find(page_history, region(block)); history != nullptr)
+    train(touch(page_deltas, region(block), now), *history, block, demand_time, latency);
 }
 
 void my_prefetcher::update_feedback(time_point now)
@@ -107,82 +102,90 @@ void my_prefetcher::update_feedback(time_point now)
   if ((now - feedback_time) / intern_->clock_period < 10000)
     return;
   const auto samples = useful_count + useless_count;
-  if (samples >= 8)
-    accuracy = 0.75 * accuracy + 0.25 * (static_cast<double>(useful_count) / static_cast<double>(samples));
+  if (samples != 0)
+    accuracy = static_cast<double>(useful_count) / static_cast<double>(samples);
   useful_count = 0;
   useless_count = 0;
   feedback_time = now;
 }
 
-void my_prefetcher::predict(uint64_t block, context_entry* pc, context_entry& page, time_point now)
+bool my_prefetcher::issue(buffered_request target, time_point now)
 {
-  std::array<candidate, 24> candidates{};
-  std::size_t count = 0;
-  const champsim::address current{champsim::block_number{block}};
-  auto add = [&](int64_t delta, unsigned confidence) {
-    const auto target = static_cast<int64_t>(block) + delta;
-    if (delta == 0 || target < 0 || static_cast<uint64_t>(target) > std::numeric_limits<uint64_t>::max() / BLOCK_SIZE)
-      return;
-    const champsim::address address{champsim::block_number{static_cast<uint64_t>(target)}};
-    // Physical adjacency across pages says nothing about virtual adjacency.
-    if (champsim::page_number{address} != champsim::page_number{current})
-      return;
-    auto duplicate = std::find_if(candidates.begin(), candidates.begin() + count, [target](const auto& item) {
-      return item.block == static_cast<uint64_t>(target);
-    });
-    if (duplicate != candidates.begin() + count)
-      duplicate->confidence = std::max(duplicate->confidence, confidence);
-    else if (count < candidates.size())
-      candidates[count++] = {static_cast<uint64_t>(target), confidence};
-  };
+  if (resident(target.block) != nullptr || pending(target.block, now) != nullptr)
+    return true; // Already covered; no new request is claimed.
+  if (!prefetch_line(champsim::address{champsim::block_number{target.block}}, target.fill_l1, 0))
+    return false;
+  auto& request = allocate(requests, target.block, now);
+  request.fill_l1 = target.fill_l1;
+  return true;
+}
 
-  auto collect = [&](const context_entry& entry, unsigned threshold) {
-    if (entry.total < 8)
+void my_prefetcher::defer(buffered_request target)
+{
+  auto old = std::find_if(buffer.begin(), buffer.end(), [target](const auto& b) { return b.block == target.block; });
+  if (old != buffer.end()) {
+    old->fill_l1 = old->fill_l1 || target.fill_l1;
+    return;
+  }
+  if (buffer.size() == 32) {
+    if (!target.fill_l1)
       return;
-    for (const auto& delta : entry.deltas) {
-      const auto confidence = 100 * delta.count / entry.total;
-      if (delta.count != 0 && confidence >= threshold)
-        add(delta.delta, confidence);
+    buffer.pop_front();
+  }
+  buffer.push_back(target);
+}
+
+void my_prefetcher::drain(time_point now)
+{
+  while (!buffer.empty()) {
+    if (!issue(buffer.front(), now))
+      break;
+    buffer.pop_front();
+  }
+}
+
+void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now)
+{
+  std::array<candidate, 2 * DELTA_COUNT> candidates{};
+  std::size_t count = 0;
+  auto collect = [&](delta_entry* entry) {
+    if (entry == nullptr)
+      return;
+    entry->last_used = now;
+    if (entry->total < 8)
+      return;
+    for (const auto& delta : entry->deltas) {
+      if (delta.count == 0 || 5 * delta.count < entry->total)
+        continue;
+      const auto target = static_cast<int64_t>(block) + delta.delta;
+      if (delta.delta == 0 || target < 0 || static_cast<uint64_t>(target) > std::numeric_limits<uint64_t>::max() / BLOCK_SIZE)
+        continue;
+      const double confidence = static_cast<double>(delta.count) / entry->total;
+      auto old = std::find_if(candidates.begin(), candidates.begin() + count, [target](const auto& c) { return c.block == static_cast<uint64_t>(target); });
+      if (old != candidates.begin() + count)
+        old->confidence = std::max(old->confidence, confidence);
+      else
+        candidates[count++] = {static_cast<uint64_t>(target), confidence};
     }
   };
-  if (pc != nullptr)
-    collect(*pc, 40);
-  collect(page, 55);
-
-  const auto pressure = intern_->get_mshr_occupancy_ratio();
-  const unsigned budget = pressure >= 0.85 || accuracy < 0.45 ? 1 : (pressure >= 0.5 ? 2 : 4);
-  if (pc != nullptr && pc->stride_confidence >= 2) {
-    const auto distance = std::clamp<int64_t>(latency_cycles / std::max<int64_t>(pc->interval_cycles, 1), 1, 8);
-    for (unsigned i = 0; i < budget; ++i)
-      add(pc->stride * (distance + i), pc->stride_confidence >= 4 ? 90u : 75u);
-  }
-
-  std::sort(candidates.begin(), candidates.begin() + count, [](const auto& lhs, const auto& rhs) {
-    if (lhs.confidence != rhs.confidence)
-      return lhs.confidence > rhs.confidence;
-    return lhs.block < rhs.block;
+  if (pc != 0)
+    collect(find(pc_deltas, pc));
+  collect(find(page_deltas, region(block)));
+  std::sort(candidates.begin(), candidates.begin() + count, [](const auto& a, const auto& b) {
+    return a.confidence == b.confidence ? a.block < b.block : a.confidence > b.confidence;
   });
-
-  unsigned issued = 0;
-  for (std::size_t i = 0; i < count && issued < budget; ++i) {
+  std::size_t selected = 0;
+  for (std::size_t i = 0; i < count && selected < 12; ++i) {
     const auto target = candidates[i].block;
     if (resident(target) != nullptr || pending(target, now) != nullptr)
       continue;
-    if (const auto* seen = find(recent, target); seen != nullptr && now < seen->expires)
-      continue;
-
-    const bool fill_l1 = candidates[i].confidence >= 80 && accuracy >= 0.6 && pressure < 0.5;
-    if (!prefetch_line(champsim::address{champsim::block_number{target}}, fill_l1, 0))
-      break; // Drop rejected candidates; do not mark them issued or suppress retries.
-
-    ++issued;
-    auto& seen = allocate(recent, target, now);
-    seen.expires = now + intern_->clock_period * std::clamp<int64_t>(2 * latency_cycles, 64, 1024);
-    // Lower-level-only requests need not generate an L1D fill callback.
-    if (fill_l1) {
-      auto& request = allocate(requests, target, now);
-      request.own_prefetch = true;
-    }
+    ++selected;
+    buffered_request request{target, candidates[i].confidence >= 0.8 && accuracy >= 0.6};
+    auto buffered = std::find_if(buffer.begin(), buffer.end(), [target](const auto& b) { return b.block == target; });
+    if (buffered != buffer.end())
+      buffered->fill_l1 = buffered->fill_l1 || request.fill_l1;
+    else if (!issue(request, now))
+      defer(request);
   }
 }
 
@@ -191,47 +194,43 @@ uint32_t my_prefetcher::prefetcher_cache_operate(champsim::address addr, champsi
 {
   const auto now = intern_->current_time;
   update_feedback(now);
-  // Do not train on prefetch traffic (including requests originating elsewhere).
   if (type != access_type::LOAD)
     return metadata_in;
-
   const auto block = champsim::block_number{addr}.to<uint64_t>();
-  const auto pc_key = ip.to<uint64_t>();
-  const auto page_key = champsim::page_number{addr}.to<uint64_t>();
-  auto* pc = pc_key == 0 ? nullptr : find(pc_table, pc_key);
-  if (pc == nullptr && pc_key != 0)
-    pc = &allocate(pc_table, pc_key, now);
-  auto* page = find(page_table, page_key);
-  if (page == nullptr)
-    page = &allocate(page_table, page_key, now);
-
+  const auto pc = ip.to<uint64_t>();
+  buffer.erase(std::remove_if(buffer.begin(), buffer.end(), [block](const auto& b) { return b.block == block; }), buffer.end());
   if (cache_hit != 0) {
-    if (auto* line = resident(block); line != nullptr) {
-      if (line->unused_prefetch) {
-        ++useful_count;
+    auto* line = resident(block);
+    const bool first_use = useful_prefetch && (line == nullptr || line->unused_prefetch);
+    if (first_use) {
+      ++useful_count;
+      if (line != nullptr) {
         line->unused_prefetch = false;
+        learn(block, pc, now, line->latency);
       }
-      if (useful_prefetch)
-        learn(block, pc_key, now, line->latency);
     }
-    // A queued prefetch that hit an already resident line may never report a fill.
     if (auto* request = pending(block, now); request != nullptr)
       request->valid = false;
+    if (!first_use) {
+      drain(now);
+      return metadata_in;
+    }
   } else {
     auto* request = pending(block, now);
+    if (request != nullptr && request->demand_seen)
+      return metadata_in; // Preserve first demand timestamp and history.
+    if (request != nullptr && !request->fill_l1) {
+      request->valid = false; // A lower-only prefetch does not measure an L1D fetch.
+      request = nullptr;
+    }
     if (request == nullptr)
       request = &allocate(requests, block, now);
-    if (!request->demand_seen) {
-      request->demand_seen = true;
-      request->demand_time = now;
-      request->pc = pc_key;
-    }
+    request->demand_seen = true;
+    request->demand_time = now;
+    request->pc = pc;
   }
-
-  const bool new_pc_block = pc != nullptr && remember(*pc, block, now);
-  const bool new_page_block = remember(*page, block, now);
-  if (new_pc_block || new_page_block)
-    predict(block, pc, *page, now);
+  remember(block, pc, now);
+  predict(block, pc, now);
   return metadata_in;
 }
 
@@ -246,20 +245,12 @@ uint32_t my_prefetcher::prefetcher_cache_fill(champsim::address addr, long set, 
   if (auto* request = pending(block, now); request != nullptr) {
     latency = now - request->last_used;
     demand_seen = request->demand_seen;
-    if (latency > duration::zero()) {
-      const auto measured = std::clamp<int64_t>(latency / intern_->clock_period, 1, 2048);
-      latency_cycles = (7 * latency_cycles + measured) / 8;
-      if (demand_seen)
-        learn(block, request->pc, request->demand_time, latency);
-    }
-    if (request->own_prefetch && demand_seen)
-      ++useful_count; // A demand merged with an in-flight prefetch.
+    if (demand_seen)
+      learn(block, request->pc, request->demand_time, latency);
     request->valid = false;
   }
-
-  // A bypass has way == NUM_WAY and does not replace any L1D cache line.
   if (set < 0 || way < 0 || set >= intern_->NUM_SET || way >= intern_->NUM_WAY)
-    return metadata_in;
+    return metadata_in; // Bypass: no resident line or eviction.
   auto& line = lines.at(static_cast<std::size_t>(set) * intern_->NUM_WAY + static_cast<std::size_t>(way));
   if (line.valid && line.unused_prefetch)
     ++useless_count;
