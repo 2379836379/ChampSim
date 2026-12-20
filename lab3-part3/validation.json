@@ -1,9 +1,11 @@
 {
-  "candidate": "StreamFusion",
-  "previous_online_score": 81.37,
-  "online_target": 100,
+  "candidate": "Hyperion-R",
   "online_result": null,
-  "limitation": "Local reduced-length runs; neither a full 20M/100M course score nor an online score.",
+  "online_target": 100,
+  "reported_online_versions": {
+    "Hyperion+": 81.37,
+    "StreamFusion": 71.4
+  },
   "configuration": {
     "num_cores": 1,
     "block_size": 64,
@@ -50,39 +52,24 @@
     }
   },
   "source_sha256": {
-    "prefetcher/my_prefetcher/my_prefetcher.h": "5b5c0e4dec1f11ff3f5ecc80a227f629b136b1e79dab9a6ec4102ba673222aee",
-    "prefetcher/my_prefetcher/my_prefetcher.cc": "39508c56226aaa6184a5b281a2d94429c050a6507928177796cf26d48373b3ae"
+    "prefetcher/my_prefetcher/my_prefetcher.cc": "15f296fdcb881f5ad58eade984c88501f7dcd962bcb935b082b3cc79447665c2",
+    "prefetcher/my_prefetcher/my_prefetcher.h": "e2e0d3d2dcbac5a3f800e60c9a36911cfdae769681d5f769608c077643202115"
   },
+  "binary_sha256": "1bd0c7b1802e09c9af2df07082e4d70362c2fb170d3be4326d0d8cf2974da395",
   "tests": {
-    "cases": 21,
-    "assertions": 134,
+    "cases": 14,
+    "assertions": 80,
     "passed": true
   },
   "short": {
     "warmup_instructions": 100000,
     "simulation_instructions": 1000000,
-    "local_relative_score": 119.0784199748051,
+    "local_relative_score": 121.36920662190383,
+    "reference_old_local_relative_score": 121.1028343353694,
+    "geomean_vs_old": 1.002199554519069,
+    "geomean_vs_71_4": 1.0192376305260298,
+    "minimum_ratio_vs_old": 0.9984993060242578,
     "results": [
-      {
-        "trace": "shell_sort.champsimtrace.xz",
-        "baseline": {
-          "ipc": 0.6118486947125872,
-          "instructions": 1000000,
-          "cycles": 1634391
-        },
-        "old": {
-          "ipc": 0.7498511549922691,
-          "instructions": 1000003,
-          "cycles": 1333602
-        },
-        "candidate": {
-          "ipc": 0.7479521071306762,
-          "instructions": 1000000,
-          "cycles": 1336984
-        },
-        "speedup_vs_next_line": 1.2224461923254129,
-        "speedup_vs_old": 0.9974674335713832
-      },
       {
         "trace": "gemm.champsimtrace.xz",
         "baseline": {
@@ -96,12 +83,44 @@
           "cycles": 767312
         },
         "candidate": {
+          "ipc": 1.3032560418708425,
+          "instructions": 1000004,
+          "cycles": 767312
+        },
+        "score_71_4": {
           "ipc": 1.2865047478267806,
           "instructions": 1000004,
           "cycles": 777303
         },
-        "speedup_vs_next_line": 1.5040531169955604,
-        "speedup_vs_old": 0.9871465824781328
+        "ratio_vs_old": 1.0,
+        "ratio_vs_next_line": 1.5236370602831701,
+        "ratio_vs_71_4": 1.0130207790312153
+      },
+      {
+        "trace": "shell_sort.champsimtrace.xz",
+        "baseline": {
+          "ipc": 0.6118486947125872,
+          "instructions": 1000000,
+          "cycles": 1634391
+        },
+        "old": {
+          "ipc": 0.7498511549922691,
+          "instructions": 1000003,
+          "cycles": 1333602
+        },
+        "candidate": {
+          "ipc": 0.7498511549922691,
+          "instructions": 1000003,
+          "cycles": 1333602
+        },
+        "score_71_4": {
+          "ipc": 0.7479521071306762,
+          "instructions": 1000000,
+          "cycles": 1336984
+        },
+        "ratio_vs_old": 1.0,
+        "ratio_vs_next_line": 1.2255499790589695,
+        "ratio_vs_71_4": 1.002538996606184
       },
       {
         "trace": "cache-10.champsimtrace.xz",
@@ -116,12 +135,18 @@
           "cycles": 599191
         },
         "candidate": {
+          "ipc": 1.673627254576097,
+          "instructions": 1000004,
+          "cycles": 597507
+        },
+        "score_71_4": {
           "ipc": 1.6277537413770091,
           "instructions": 1000004,
           "cycles": 614346
         },
-        "speedup_vs_next_line": 1.1908566182574643,
-        "speedup_vs_old": 0.9753344167150148
+        "ratio_vs_old": 1.0028213854753207,
+        "ratio_vs_next_line": 1.2244174545235453,
+        "ratio_vs_71_4": 1.0281820966114203
       },
       {
         "trace": "cache-11-1.champsimtrace.xz",
@@ -136,32 +161,18 @@
           "cycles": 690736
         },
         "candidate": {
+          "ipc": 1.4477369067197887,
+          "instructions": 1000004,
+          "cycles": 690736
+        },
+        "score_71_4": {
           "ipc": 1.4620959688632664,
           "instructions": 1000002,
           "cycles": 683951
         },
-        "speedup_vs_next_line": 1.2863320913539702,
-        "speedup_vs_old": 1.0099182814756114
-      },
-      {
-        "trace": "cache-11-2.champsimtrace.xz",
-        "baseline": {
-          "ipc": 0.13223842121709375,
-          "instructions": 1000004,
-          "cycles": 7562129
-        },
-        "old": {
-          "ipc": 0.14159943892750534,
-          "instructions": 1000002,
-          "cycles": 7062189
-        },
-        "candidate": {
-          "ipc": 0.1405779021980954,
-          "instructions": 1000004,
-          "cycles": 7113522
-        },
-        "speedup_vs_next_line": 1.063063978715466,
-        "speedup_vs_old": 0.9927857289750072
+        "ratio_vs_old": 1.0,
+        "ratio_vs_next_line": 1.2736991843285432,
+        "ratio_vs_71_4": 0.9901791247296569
       },
       {
         "trace": "cache-1.champsimtrace.xz",
@@ -176,12 +187,18 @@
           "cycles": 655378
         },
         "candidate": {
+          "ipc": 1.5235471834944991,
+          "instructions": 1000000,
+          "cycles": 656363
+        },
+        "score_71_4": {
           "ipc": 1.462394524794899,
           "instructions": 1000000,
           "cycles": 683810
         },
-        "speedup_vs_next_line": 1.209239408607654,
-        "speedup_vs_old": 0.9584211988710313
+        "ratio_vs_old": 0.9984993060242578,
+        "ratio_vs_next_line": 1.2598059305597664,
+        "ratio_vs_71_4": 1.0418167995453735
       },
       {
         "trace": "cache-2.champsimtrace.xz",
@@ -196,12 +213,18 @@
           "cycles": 778901
         },
         "candidate": {
+          "ipc": 1.2936694286508967,
+          "instructions": 1000000,
+          "cycles": 772995
+        },
+        "score_71_4": {
           "ipc": 1.1946931729258634,
           "instructions": 1000000,
           "cycles": 837035
         },
-        "speedup_vs_next_line": 1.4061311653634556,
-        "speedup_vs_old": 0.930547707085128
+        "ratio_vs_old": 1.0076404116456121,
+        "ratio_vs_next_line": 1.5226243378029611,
+        "ratio_vs_71_4": 1.0828465902108033
       },
       {
         "trace": "cache-3.champsimtrace.xz",
@@ -216,32 +239,44 @@
           "cycles": 1976555
         },
         "candidate": {
+          "ipc": 0.5191673809537407,
+          "instructions": 1000001,
+          "cycles": 1926163
+        },
+        "score_71_4": {
           "ipc": 0.5203273691675855,
           "instructions": 1000000,
           "cycles": 1921867
         },
-        "speedup_vs_next_line": 2.1407968843177567,
-        "speedup_vs_old": 1.0284546347104022
+        "ratio_vs_old": 1.0261618564991646,
+        "ratio_vs_next_line": 2.136024313622471,
+        "ratio_vs_71_4": 0.9977706569314228
       },
       {
-        "trace": "cache-4.champsimtrace.xz",
+        "trace": "cache-11-2.champsimtrace.xz",
         "baseline": {
-          "ipc": 0.1994786038680021,
-          "instructions": 1000002,
-          "cycles": 5013079
+          "ipc": 0.13223842121709375,
+          "instructions": 1000004,
+          "cycles": 7562129
         },
         "old": {
-          "ipc": 0.16697189067236776,
+          "ipc": 0.14159943892750534,
           "instructions": 1000002,
-          "cycles": 5989044
+          "cycles": 7062189
         },
         "candidate": {
-          "ipc": 0.1687848561128858,
+          "ipc": 0.14159943892750534,
           "instructions": 1000002,
-          "cycles": 5924714
+          "cycles": 7062189
         },
-        "speedup_vs_next_line": 0.8461301254372785,
-        "speedup_vs_old": 1.0108579080779259
+        "score_71_4": {
+          "ipc": 0.1405779021980954,
+          "instructions": 1000004,
+          "cycles": 7113522
+        },
+        "ratio_vs_old": 1.0,
+        "ratio_vs_next_line": 1.0707889403416557,
+        "ratio_vs_71_4": 1.007266694931686
       },
       {
         "trace": "cache-5.champsimtrace.xz",
@@ -256,12 +291,18 @@
           "cycles": 948540
         },
         "candidate": {
+          "ipc": 1.0542517974993146,
+          "instructions": 1000000,
+          "cycles": 948540
+        },
+        "score_71_4": {
           "ipc": 1.0542540203977069,
           "instructions": 1000000,
           "cycles": 948538
         },
-        "speedup_vs_next_line": 1.0515087429285912,
-        "speedup_vs_old": 1.000002108508041
+        "ratio_vs_old": 1.0,
+        "ratio_vs_next_line": 1.0515065258186265,
+        "ratio_vs_71_4": 0.9999978914964048
       },
       {
         "trace": "cache-6.champsimtrace.xz",
@@ -276,12 +317,44 @@
           "cycles": 759862
         },
         "candidate": {
+          "ipc": 1.3164182366051154,
+          "instructions": 1000000,
+          "cycles": 759637
+        },
+        "score_71_4": {
           "ipc": 1.232708558044932,
           "instructions": 1000004,
           "cycles": 811225
         },
-        "speedup_vs_next_line": 1.1971216014436026,
-        "speedup_vs_old": 0.9366855802763973
+        "ratio_vs_old": 1.0002931932236565,
+        "ratio_vs_next_line": 1.2784146725432544,
+        "ratio_vs_71_4": 1.0679071123615353
+      },
+      {
+        "trace": "cache-4.champsimtrace.xz",
+        "baseline": {
+          "ipc": 0.1994786038680021,
+          "instructions": 1000002,
+          "cycles": 5013079
+        },
+        "old": {
+          "ipc": 0.16697189067236776,
+          "instructions": 1000002,
+          "cycles": 5989044
+        },
+        "candidate": {
+          "ipc": 0.16697189067236776,
+          "instructions": 1000002,
+          "cycles": 5989044
+        },
+        "score_71_4": {
+          "ipc": 0.1687848561128858,
+          "instructions": 1000002,
+          "cycles": 5924714
+        },
+        "ratio_vs_old": 1.0,
+        "ratio_vs_next_line": 0.8370416046367334,
+        "ratio_vs_71_4": 0.9892587197556071
       },
       {
         "trace": "cache-7.champsimtrace.xz",
@@ -296,12 +369,18 @@
           "cycles": 655904
         },
         "candidate": {
+          "ipc": 1.5255545385202136,
+          "instructions": 1000001,
+          "cycles": 655500
+        },
+        "score_71_4": {
           "ipc": 1.3902018573096813,
           "instructions": 1000000,
           "cycles": 719320
         },
-        "speedup_vs_next_line": 1.2602986153589502,
-        "speedup_vs_old": 0.911838047178802
+        "ratio_vs_old": 1.0006163234172387,
+        "ratio_vs_next_line": 1.383003671331808,
+        "ratio_vs_71_4": 1.0973618906483602
       },
       {
         "trace": "cache-8.champsimtrace.xz",
@@ -316,12 +395,18 @@
           "cycles": 1007901
         },
         "candidate": {
+          "ipc": 0.992164905084924,
+          "instructions": 1000004,
+          "cycles": 1007901
+        },
+        "score_71_4": {
           "ipc": 0.9939982624979872,
           "instructions": 1000004,
           "cycles": 1006042
         },
-        "speedup_vs_next_line": 1.0095483091163193,
-        "speedup_vs_old": 1.0018478353786422
+        "ratio_vs_old": 1.0,
+        "ratio_vs_next_line": 1.00768627077461,
+        "ratio_vs_71_4": 0.9981555728191559
       },
       {
         "trace": "cache-9.champsimtrace.xz",
@@ -336,12 +421,18 @@
           "cycles": 1028287
         },
         "candidate": {
+          "ipc": 0.9720016057402298,
+          "instructions": 1000004,
+          "cycles": 1028809
+        },
+        "score_71_4": {
           "ipc": 0.971705034286475,
           "instructions": 1000004,
           "cycles": 1029123
         },
-        "speedup_vs_next_line": 1.0899552337281355,
-        "speedup_vs_old": 0.9991876578407052
+        "ratio_vs_old": 0.9994926171913349,
+        "ratio_vs_next_line": 1.09028789600402,
+        "ratio_vs_71_4": 1.0003052072833734
       },
       {
         "trace": "603.bwaves_s-1080B.champsimtrace.xz",
@@ -356,12 +447,18 @@
           "cycles": 840263
         },
         "candidate": {
+          "ipc": 1.1901035747141073,
+          "instructions": 1000000,
+          "cycles": 840263
+        },
+        "score_71_4": {
           "ipc": 1.1905059531250186,
           "instructions": 1000000,
           "cycles": 839979
         },
-        "speedup_vs_next_line": 1.0144610758126098,
-        "speedup_vs_old": 1.0003381036906875
+        "ratio_vs_old": 1.0,
+        "ratio_vs_next_line": 1.0141181987068335,
+        "ratio_vs_71_4": 0.9996620105847811
       },
       {
         "trace": "654.roms_s-1021B.champsimtrace.xz",
@@ -376,57 +473,70 @@
           "cycles": 1156473
         },
         "candidate": {
+          "ipc": 0.864698959681722,
+          "instructions": 1000001,
+          "cycles": 1156473
+        },
+        "score_71_4": {
           "ipc": 0.8647109231039286,
           "instructions": 1000001,
           "cycles": 1156457
         },
-        "speedup_vs_next_line": 1.0007315447094012,
-        "speedup_vs_old": 1.0000138353609342
+        "ratio_vs_old": 1.0,
+        "ratio_vs_next_line": 1.0007176994188365,
+        "ratio_vs_71_4": 0.9999861648304803
       }
     ]
   },
-  "old_short_relative_score": 121.1028343353694,
-  "after_course_warmup": {
+  "late": {
     "warmup_instructions": 20000000,
     "simulation_instructions": 2000000,
-    "local_relative_score": 124.79796729356276,
-    "results": [
-      {
-        "trace": "shell_sort.champsimtrace.xz",
-        "baseline": {
-          "ipc": 0.5802770879737343,
-          "instructions": 2000001,
-          "cycles": 3446631
-        },
+    "results": {
+      "cache-2": {
         "old": {
-          "ipc": 0.7492164136751407,
-          "instructions": 2000001,
-          "cycles": 2669457
+          "ipc": 1.2821342920278813,
+          "instructions": 2000000,
+          "cycles": 1559899
+        },
+        "score_71_4": {
+          "ipc": 1.1945297703695696,
+          "instructions": 2000000,
+          "cycles": 1674299
         },
         "candidate": {
-          "ipc": 0.7459364201410192,
-          "instructions": 2000001,
-          "cycles": 2681195
+          "ipc": 1.2897634058008398,
+          "instructions": 2000000,
+          "cycles": 1550672
         },
-        "speedup_vs_next_line": 1.2854831521019545,
-        "speedup_vs_old": 0.9956221013391418
+        "ratio_vs_old": 1.0059503234726621,
+        "ratio_vs_71_4": 1.07972479028447
       },
-      {
-        "trace": "cache-1.champsimtrace.xz",
-        "baseline": {
-          "ipc": 1.2071943957207374,
-          "instructions": 2000000,
-          "cycles": 1656734
+      "gemm": {
+        "old": {
+          "ipc": 1.3002504281072393,
+          "instructions": 2000001,
+          "cycles": 1538166
         },
-        "old": null,
+        "score_71_4": {
+          "ipc": 1.2863124206908394,
+          "instructions": 2000001,
+          "cycles": 1554833
+        },
         "candidate": {
-          "ipc": 1.4626009286053296,
-          "instructions": 2000000,
-          "cycles": 1367427
+          "ipc": 1.3002504281072393,
+          "instructions": 2000001,
+          "cycles": 1538166
         },
-        "speedup_vs_next_line": 1.211570343426011,
-        "speedup_vs_old": null
+        "ratio_vs_old": 1.0,
+        "ratio_vs_71_4": 1.010835631524816
       }
-    ]
-  }
+    }
+  },
+  "limitations": [
+    "No new online score.",
+    "Not a full 16-trace 20M/100M evaluation.",
+    "Short cache-4 remains slower than next_line.",
+    "Online platform generalization is not established by the small local gain."
+  ],
+  "logs_directory": "/tmp/champsim-recovery"
 }

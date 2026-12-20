@@ -2,379 +2,401 @@
 
 #include <limits>
 #include <fmt/core.h>
+
 #include "cache.h"
 
 void my_prefetcher::prefetcher_initialize()
 {
   lines.resize(static_cast<std::size_t>(intern_->NUM_SET) * intern_->NUM_WAY);
+  feedback_time = intern_->current_time;
+  feedback[NEXT_LINE].accuracy = 0.6;
 }
 
-uint64_t my_prefetcher::page(uint64_t block) { return block / (PAGE_SIZE / BLOCK_SIZE); }
-uint32_t my_prefetcher::advance(uint32_t signature, int64_t delta)
-{
-  return ((signature << 9) | (static_cast<uint32_t>(delta) & 511u)) & 0x3ffffu;
-}
-uint64_t my_prefetcher::transition_key(uint64_t pc, uint32_t signature)
-{
-  return pc ^ (static_cast<uint64_t>(signature) * 0x9e3779b97f4a7c15ULL);
-}
-
-auto my_prefetcher::context(uint64_t pc, time_point now) -> pc_entry*
-{
-  if (pc == 0)
-    return nullptr;
-  auto* entry = find(pcs, pc);
-  if (entry == nullptr) {
-    entry = &allocate(pcs, pc, now);
-    entry->born = now;
-  }
-  entry->last_used = now;
-  return entry;
-}
+uint64_t my_prefetcher::region(uint64_t block) { return block / (REGION_BYTES / BLOCK_SIZE); }
 
 auto my_prefetcher::pending(uint64_t block, time_point now) -> request_entry*
 {
   auto* entry = find(requests, block);
-  // Queue acceptance can hit/merge without any later fill callback.
-  if (entry != nullptr && (now - entry->started) / intern_->clock_period > 8192) {
-    entry->valid = false;
-    return nullptr;
+  if (entry != nullptr) {
+    // Lower-only requests have no guaranteed L1 fill callback. Suppress them
+    // briefly, rather than hiding an address for thousands of cycles.
+    const auto lifetime = !entry->fill_l1 && !entry->demand_seen ? std::clamp<int64_t>(2 * latency_cycles, 64, 512) : REQUEST_LIFETIME;
+    if ((now - entry->last_used) / intern_->clock_period > lifetime) {
+      entry->valid = false;
+      return nullptr;
+    }
   }
   return entry;
 }
 
 auto my_prefetcher::resident(uint64_t block) -> line_entry*
 {
-  const auto base = static_cast<std::size_t>(block % intern_->NUM_SET) * intern_->NUM_WAY;
+  const auto first = static_cast<std::size_t>(block % intern_->NUM_SET) * intern_->NUM_WAY;
   for (std::size_t way = 0; way < intern_->NUM_WAY; ++way)
-    if (auto& line = lines.at(base + way); line.valid && line.block == block)
+    if (auto& line = lines.at(first + way); line.valid && line.block == block)
       return &line;
   return nullptr;
 }
 
-bool my_prefetcher::covered(uint64_t block, time_point now) { return resident(block) != nullptr || pending(block, now) != nullptr; }
-
-void my_prefetcher::train_transition(pc_entry& pc, int64_t delta, time_point now)
+void my_prefetcher::append(history_entry& entry, uint64_t block, time_point now, bool unique)
 {
-  const auto key = transition_key(pc.key, pc.signature);
-  auto* entry = find(transitions, key);
-  // Check full PC/signature tags, including on a hash-key collision.
-  if (entry == nullptr || entry->pc != pc.key || entry->signature != pc.signature) {
-    if (entry != nullptr)
-      entry->valid = false;
-    entry = &allocate(transitions, key, now);
-    entry->pc = pc.key;
-    entry->signature = pc.signature;
-  }
-  entry->last_used = now;
-  if (entry->total >= 31) {
-    entry->total /= 2;
-    for (auto& choice : entry->choices)
-      choice.count /= 2;
-  }
-  ++entry->total;
-  auto match = std::find_if(entry->choices.begin(), entry->choices.end(), [delta](const auto& c) { return c.count != 0 && c.delta == delta; });
-  if (match == entry->choices.end()) {
-    match = std::min_element(entry->choices.begin(), entry->choices.end(), [](const auto& a, const auto& b) { return a.count < b.count; });
-    *match = {delta, 0};
-  }
-  ++match->count;
-}
-
-bool my_prefetcher::observe(pc_entry& pc, uint64_t block, time_point now)
-{
-  if (pc.seen && pc.block == block)
-    return false;
-  if (pc.seen) {
-    const auto step = static_cast<int64_t>(block) - static_cast<int64_t>(pc.block);
-    const auto gap = std::clamp<int64_t>((now - pc.access_time) / intern_->clock_period, 1, 2048);
-    pc.interval = (3 * pc.interval + gap) / 4;
-    if (page(pc.block) == page(block) && step != 0 && step >= -256 && step <= 255) {
-      if (pc.signature_length >= 2)
-        train_transition(pc, step, now);
-      pc.signature = advance(pc.signature, step);
-      pc.signature_length = std::min(pc.signature_length + 1, 2u);
-      if (pc.stride == step)
-        pc.repeats = std::min(pc.repeats + 1, 15u);
-      else {
-        pc.stride = step;
-        pc.repeats = 1;
-      }
-    } else {
-      pc.signature = 0;
-      pc.signature_length = 0;
-      pc.repeats = 0;
+  if (unique) {
+    auto end = entry.history.begin() + static_cast<std::ptrdiff_t>(entry.size);
+    auto old = std::find_if(entry.history.begin(), end, [block](const auto& h) { return h.block == block; });
+    if (old != end) {
+      std::move(old + 1, end, old);
+      --entry.size;
     }
   }
-  pc.seen = true;
-  pc.block = block;
-  pc.access_time = now;
+  if (entry.size == HISTORY_SIZE) {
+    std::move(entry.history.begin() + 1, entry.history.end(), entry.history.begin());
+    --entry.size;
+  }
+  entry.history[entry.size++] = {block, now};
+}
+
+void my_prefetcher::remember(uint64_t block, uint64_t pc, time_point now)
+{
+  if (pc != 0)
+    append(touch(pc_history, pc, now), block, now, false);
+  append(touch(page_history, region(block), now), block, now, true);
+}
+
+bool my_prefetcher::update_stream(uint64_t block, uint64_t pc, time_point now)
+{
+  if (pc == 0)
+    return false;
+  auto& stream = touch(streams, pc, now);
+  if (stream.seen && stream.block == block)
+    return false; // Ignore repeated byte/word loads within one line.
+  if (stream.seen) {
+    const auto step = static_cast<int64_t>(block) - static_cast<int64_t>(stream.block);
+    stream.matching = step == stream.stride;
+    const auto interval = std::clamp<int64_t>((now - stream.time) / intern_->clock_period, 1, 1024);
+    stream.interval = stream.interval == 0 ? interval : (3 * stream.interval + interval) / 4;
+    if (step != 0 && step >= -256 && step <= 256) {
+      if (step == stream.stride)
+        stream.confidence = std::min(stream.confidence + 1, 7u);
+      else if (stream.confidence > 1)
+        --stream.confidence;
+      else {
+        stream.stride = step;
+        stream.confidence = 1;
+      }
+    } else if (stream.confidence != 0) {
+      --stream.confidence; // Physical-page remapping need not erase the pattern.
+    }
+  }
+  stream.seen = true;
+  stream.block = block;
+  stream.time = now;
   return true;
 }
 
-void my_prefetcher::reward(const prediction& origin, bool useful, bool late)
+bool my_prefetcher::train(delta_entry& entry, const history_entry& history, uint64_t block, time_point demand_time, duration latency)
 {
-  auto& counter = stats[origin.predictor];
-  if (useful) {
-    ++counter.useful;
-    if (late)
-      ++counter.late;
-  } else {
-    ++counter.useless;
+  const auto cutoff = demand_time - latency;
+  std::array<int64_t, DELTA_COUNT> trained{};
+  std::size_t count = 0;
+  // Longer histories preserve timely triggers; only the nearest sixteen distinct
+  // timely deltas participate, so one fill cannot churn an entire delta table.
+  for (std::size_t i = history.size; i > 0 && count < trained.size(); --i) {
+    const auto& trigger = history.history[i - 1];
+    if (trigger.time > cutoff)
+      continue;
+    const auto delta = static_cast<int64_t>(block) - static_cast<int64_t>(trigger.block);
+    if (delta == 0 || delta < -4096 || delta > 4095 || std::find(trained.begin(), trained.begin() + count, delta) != trained.begin() + count)
+      continue;
+    trained[count++] = delta;
   }
-  // A delayed fill/eviction must not contaminate a replacement PC context.
-  auto* pc = find(pcs, origin.pc);
-  if (pc == nullptr || pc->born != origin.born)
-    return;
-  auto& feedback = pc->feedback[origin.predictor];
-  if (feedback.useful + feedback.useless >= 32) {
-    feedback.useful = std::max(feedback.useful / 2, 1u);
-    feedback.useless = std::max(feedback.useless / 2, 1u);
-    feedback.late /= 2;
+  if (count == 0) {
+    ++empty_training;
+    return false; // Missing timing evidence is not evidence against a delta.
   }
-  if (useful) {
-    ++feedback.useful;
-    if (late)
-      ++feedback.late;
-  } else {
-    ++feedback.useless;
+  if (entry.total >= 31) {
+    entry.total /= 2;
+    for (auto& delta : entry.deltas)
+      delta.count /= 2;
   }
+  ++entry.total;
+  std::array<bool, DELTA_COUNT> protected_slot{};
+  std::array<bool, DELTA_COUNT> matched{};
+  // Update existing matches first, protecting them from replacements in this batch.
+  for (std::size_t i = 0; i < count; ++i)
+    for (std::size_t j = 0; j < entry.deltas.size(); ++j)
+      if (entry.deltas[j].count != 0 && entry.deltas[j].delta == trained[i]) {
+        ++entry.deltas[j].count;
+        protected_slot[j] = true;
+        matched[i] = true;
+        break;
+      }
+  for (std::size_t i = 0; i < count; ++i) {
+    if (matched[i])
+      continue;
+    std::size_t victim = DELTA_COUNT;
+    for (std::size_t j = 0; j < DELTA_COUNT; ++j)
+      if (!protected_slot[j] && (victim == DELTA_COUNT || entry.deltas[j].count < entry.deltas[victim].count))
+        victim = j;
+    if (victim != DELTA_COUNT) {
+      entry.deltas[victim] = {trained[i], 1};
+      protected_slot[victim] = true;
+    }
+  }
+  return true;
 }
 
-void my_prefetcher::measure(uint64_t pc_key, time_point born, duration latency)
+void my_prefetcher::learn(uint64_t block, uint64_t pc, time_point demand_time, duration latency)
 {
   if (latency <= duration::zero())
     return;
-  if (auto* pc = find(pcs, pc_key); pc != nullptr && pc->born == born) {
-    const auto measured = std::clamp<int64_t>(latency / intern_->clock_period, 1, 1024);
-    pc->latency = (7 * pc->latency + measured) / 8;
+  const auto measured = std::clamp<int64_t>(latency / intern_->clock_period, 1, 2048);
+  latency_cycles = (7 * latency_cycles + measured) / 8;
+  const auto now = intern_->current_time;
+  if (pc != 0)
+    if (auto* history = find(pc_history, pc); history != nullptr)
+      train(touch(pc_deltas, pc, now), *history, block, demand_time, latency);
+  if (auto* history = find(page_history, region(block)); history != nullptr)
+    train(touch(page_deltas, region(block), now), *history, block, demand_time, latency);
+}
+
+void my_prefetcher::reward(source predictor, bool useful, bool late)
+{
+  auto& state = feedback[predictor];
+  if (useful) {
+    ++useful_count;
+    ++state.useful;
+    if (late) {
+      ++late_count;
+      ++state.late;
+    }
+  } else {
+    ++useless_count;
+    ++state.useless;
   }
 }
 
-bool my_prefetcher::issue(const prediction& target, time_point now)
+void my_prefetcher::update_feedback(time_point now)
 {
-  if (covered(target.block, now))
+  if ((now - feedback_time) / intern_->clock_period < 10000)
+    return;
+  for (auto& state : feedback) {
+    const auto samples = state.useful + state.useless;
+    if (samples >= 16) {
+      const auto estimate = static_cast<double>(state.useful + 4) / static_cast<double>(samples + 8);
+      state.accuracy = 0.5 * state.accuracy + 0.5 * estimate;
+      state.useful = state.useless = state.late = 0;
+    }
+  }
+  const auto samples = useful_count + useless_count;
+  if (samples >= 16) {
+    accuracy = 0.5 * accuracy + 0.5 * static_cast<double>(useful_count + 4) / static_cast<double>(samples + 8);
+    useful_count = useless_count = late_count = 0;
+  }
+  feedback_time = now;
+}
+
+bool my_prefetcher::issue(buffered_request target, time_point now)
+{
+  if (resident(target.block) != nullptr || pending(target.block, now) != nullptr)
     return true;
   if (now < retry_time)
-    return false;
-  // Extra predictions leave room for next-line requests. Queue limits stay intact.
-  if (target.predictor != NEXT_LINE) {
-    const auto occupancy = intern_->get_pq_occupancy().back();
-    const auto* pc = find(pcs, target.pc);
-    const bool proven = pc != nullptr && pc->born == target.born && pc->feedback[target.predictor].useful >= 8
-                        && pc->feedback[target.predictor].value() >= 0.8;
-    if (occupancy + 2 >= intern_->PQ_SIZE || intern_->get_mshr_occupancy_ratio() >= (proven ? 0.9375 : 0.75))
-      return false;
-  }
-  if (!prefetch_line(champsim::address{champsim::block_number{target.block}}, true, 0)) {
-    retry_time = now + intern_->clock_period;
+    return false; // Respect backoff on demand callbacks as well as cycle retries.
+  if (!prefetch_line(champsim::address{champsim::block_number{target.block}}, target.fill_l1, 0)) {
+    retry_time = now + intern_->clock_period * 2;
     return false;
   }
   auto& request = allocate(requests, target.block, now);
-  request.started = now;
+  request.fill_l1 = target.fill_l1;
   request.own_prefetch = true;
-  request.origin = target;
-  ++stats[target.predictor].issued;
+  request.predictor = target.predictor;
+  if (target.fill_l1)
+    ++feedback[target.predictor].issued_l1;
+  else
+    ++feedback[target.predictor].issued_l2;
   return true;
 }
 
-void my_prefetcher::enqueue(prediction target, time_point now)
+void my_prefetcher::defer(buffered_request target)
 {
-  if (covered(target.block, now))
-    return;
-  if (target.expires == time_point{}) {
-    const auto* pc = find(pcs, target.pc);
-    const auto lifetime = pc == nullptr ? 128 : std::clamp<int64_t>(pc->latency * 2, 64, 512);
-    target.expires = now + intern_->clock_period * lifetime;
-  }
-  auto existing = std::find_if(buffer.begin(), buffer.end(), [&](const auto& b) { return b.block == target.block; });
-  if (existing != buffer.end()) {
-    if (target.predictor == NEXT_LINE && existing->predictor != NEXT_LINE) {
-      const auto deadline = existing->expires;
-      *existing = target;
-      existing->expires = deadline;
+  const auto now = intern_->current_time;
+  if (target.expires == time_point{})
+    target.expires = now + intern_->clock_period * std::clamp<int64_t>(2 * latency_cycles, 64, 512);
+  auto old = std::find_if(buffer.begin(), buffer.end(), [target](const auto& b) { return b.block == target.block; });
+  if (old != buffer.end()) {
+    old->fill_l1 = old->fill_l1 || target.fill_l1;
+    if (target.confidence > old->confidence) {
+      old->confidence = target.confidence;
+      old->predictor = target.predictor;
     }
   } else {
     buffer.push_back(target);
   }
-  std::stable_sort(buffer.begin(), buffer.end(), [](const auto& a, const auto& b) {
-    if ((a.predictor == NEXT_LINE) != (b.predictor == NEXT_LINE))
-      return a.predictor == NEXT_LINE;
-    return a.confidence > b.confidence;
-  });
+  std::stable_sort(buffer.begin(), buffer.end(), [](const auto& a, const auto& b) { return a.confidence > b.confidence; });
   if (buffer.size() > 32)
     buffer.pop_back();
 }
 
 void my_prefetcher::drain(time_point now)
 {
-  buffer.erase(std::remove_if(buffer.begin(), buffer.end(), [&](const auto& p) {
-    if (now >= p.expires) {
-      ++expired;
+  buffer.erase(std::remove_if(buffer.begin(), buffer.end(), [&](const auto& b) {
+    if (now >= b.expires) {
+      ++expired_buffer;
       return true;
     }
-    return covered(p.block, now);
+    return false;
   }), buffer.end());
-  for (unsigned n = 0; n < 2 && !buffer.empty(); ++n) {
+  if (now < retry_time)
+    return;
+  for (unsigned issued = 0; !buffer.empty() && issued < 2; ++issued) {
     if (!issue(buffer.front(), now))
       break;
     buffer.pop_front();
   }
 }
 
-void my_prefetcher::predict(pc_entry* pc, uint64_t block, time_point now)
+void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool use_deltas, bool use_stream)
 {
-  std::array<prediction, 48> candidates{};
+  std::array<candidate, 2 * DELTA_COUNT + 20> candidates{};
   std::size_t count = 0;
-  auto add = [&](int64_t offset, double confidence, source predictor) {
-    const auto target = static_cast<int64_t>(block) + offset;
-    if (target < 0 || offset == 0)
+  const auto pressure = intern_->get_mshr_occupancy_ratio();
+  auto add = [&](int64_t delta, double confidence, source predictor, bool cross_page) {
+    const auto target = static_cast<int64_t>(block) + delta;
+    if (delta == 0 || target < 0 || static_cast<uint64_t>(target) > std::numeric_limits<uint64_t>::max() / BLOCK_SIZE)
       return;
     const auto key = static_cast<uint64_t>(target);
-    if (page(key) != page(block) || covered(key, now))
+    if (!cross_page && region(key) != region(block))
       return;
-    if (pc == nullptr)
-      return;
-    const auto existing = std::find_if(candidates.begin(), candidates.begin() + count, [key](const auto& c) { return c.block == key; });
-    prediction value{key, pc->key, pc->born, predictor, confidence, {}};
-    if (existing != candidates.begin() + count) {
-      if (confidence > existing->confidence)
-        *existing = value;
+    auto old = std::find_if(candidates.begin(), candidates.begin() + count, [key](const auto& c) { return c.block == key; });
+    const auto quality = confidence * (0.5 + 0.5 * feedback[predictor].accuracy);
+    if (old != candidates.begin() + count) {
+      const auto old_quality = old->confidence * (0.5 + 0.5 * feedback[old->predictor].accuracy);
+      if (quality > old_quality)
+        *old = {key, confidence, predictor};
     } else if (count < candidates.size()) {
-      candidates[count++] = value;
+      candidates[count++] = {key, confidence, predictor};
     }
   };
-  if (pc != nullptr && pc->repeats >= 3) {
-    const auto& feedback = pc->feedback[STRIDE];
-    const bool proven = feedback.useful >= 8 && feedback.value() >= 0.8;
-    const auto limit = pc->repeats >= 6 ? (proven ? 12 : 6) : 3;
-    const auto degree = std::clamp<int64_t>(pc->latency / std::max<int64_t>(pc->interval, 1) + 2, proven && pc->repeats >= 6 ? 8 : 2, limit);
-    for (int64_t step = 1; step <= degree; ++step)
-      add(pc->stride * step, 0.98, STRIDE);
-  }
-  if (pc != nullptr && pc->signature_length >= 2) {
-    auto signature = pc->signature;
-    int64_t offset = 0;
-    double confidence = 1;
-    const auto& feedback = pc->feedback[SEQUENCE];
-    const unsigned depth_limit = feedback.useful >= 8 && feedback.value() >= 0.8 ? 12 : 6;
-    for (unsigned depth = 0; depth < depth_limit; ++depth) {
-      auto* entry = find(transitions, transition_key(pc->key, signature));
-      if (entry == nullptr || entry->pc != pc->key || entry->signature != signature || entry->total < 4)
-        break;
-      entry->last_used = now;
-      const auto best = std::max_element(entry->choices.begin(), entry->choices.end(), [](const auto& a, const auto& b) { return a.count < b.count; });
-      confidence *= static_cast<double>(best->count) / entry->total;
-      if (confidence < 0.8 || best->delta == 0)
-        break;
-      offset += best->delta;
-      if (static_cast<int64_t>(block) + offset < 0 || page(static_cast<uint64_t>(static_cast<int64_t>(block) + offset)) != page(block))
-        break;
-      add(offset, confidence * 0.95, SEQUENCE);
-      signature = advance(signature, best->delta);
+  auto collect = [&](delta_entry* entry, source predictor) {
+    if (entry == nullptr)
+      return;
+    entry->last_used = now;
+    if (entry->total < 8)
+      return;
+    for (const auto& delta : entry->deltas) {
+      const auto confidence = static_cast<double>(delta.count) / entry->total;
+      if (delta.count >= 2 && confidence >= 0.25)
+        add(delta.delta, confidence, predictor, predictor == PC_DELTA && confidence >= 0.9);
     }
-  }
-  // Demand-only access map: recognize spatial streams spanning different PCs.
-  const auto key = page(block);
-  auto* region = find(regions, key);
-  if (region == nullptr)
-    region = &allocate(regions, key, now);
-  if ((now - region->last_used) / intern_->clock_period > 2048)
-    region->accessed = 0;
-  region->last_used = now;
-  const auto page_blocks = std::min<uint64_t>(PAGE_SIZE / BLOCK_SIZE, 64);
-  const auto offset = static_cast<int64_t>(block % (PAGE_SIZE / BLOCK_SIZE));
-  auto early = [&](int64_t x) {
-    return x >= 0 && static_cast<uint64_t>(x) < page_blocks && (region->accessed & (uint64_t{1} << x)) != 0
-           && (now - region->times[static_cast<std::size_t>(x)]) / intern_->clock_period <= 512;
   };
-  if (static_cast<uint64_t>(offset) < page_blocks) {
-    for (int64_t distance = 1; distance <= 8; ++distance)
-      for (const int64_t direction : {int64_t{1}, int64_t{-1}}) {
-        const auto step = direction * distance;
-        const auto a = offset - step, b = offset - 2 * step, c = offset - 3 * step;
-        if (early(a) && early(b) && early(c) && region->times[static_cast<std::size_t>(c)] < region->times[static_cast<std::size_t>(b)]
-            && region->times[static_cast<std::size_t>(b)] < region->times[static_cast<std::size_t>(a)]
-            && region->times[static_cast<std::size_t>(a)] < now) {
-          const bool proven = pc != nullptr && pc->feedback[SPATIAL].useful >= 8 && pc->feedback[SPATIAL].value() >= 0.8;
-          const int64_t depth = proven ? 6 : 2;
-          for (int64_t n = 1; n <= depth; ++n)
-            add(n * step, 0.87 - 0.01 * static_cast<double>(n), SPATIAL);
-        }
-      }
-    region->accessed |= uint64_t{1} << offset;
-    region->times[static_cast<std::size_t>(offset)] = now;
+  if (use_deltas) {
+    if (pc != 0)
+      collect(find(pc_deltas, pc), PC_DELTA);
+    collect(find(page_deltas, region(block)), PAGE_DELTA);
   }
-  std::stable_sort(candidates.begin(), candidates.begin() + count, [](const auto& a, const auto& b) { return a.confidence > b.confidence; });
-  unsigned selected = 0;
-  for (std::size_t i = 0; i < count && selected < 6; ++i) {
-    auto& feedback = pc->feedback[candidates[i].predictor];
-    if (selected >= 4 && (feedback.useful < 8 || feedback.value() < 0.8))
+  if (use_stream) {
+    if (auto* stream = pc == 0 ? nullptr : find(streams, pc); stream != nullptr && stream->matching && stream->confidence >= 2) {
+      const auto lead = (latency_cycles + std::max<int64_t>(stream->interval, 1) - 1) / std::max<int64_t>(stream->interval, 1);
+      // Retain the measured-latency lookahead after enough matching transitions.
+      // Predictions still stop at physical page boundaries and share the old budget.
+      const auto limit = stream->confidence >= 6 ? 16 : (stream->confidence >= 4 ? 8 : 4);
+      const auto depth = std::clamp<int64_t>(lead + 2, 2, limit);
+      for (int64_t i = 1; i <= depth; ++i)
+        add(stream->stride * i, stream->confidence >= 4 ? 0.97 : 0.85, STRIDE, false);
+    }
+    add(1, 0.6, NEXT_LINE, false);
+  }
+  std::sort(candidates.begin(), candidates.begin() + count, [&](const auto& a, const auto& b) {
+    const auto aq = a.confidence * (0.5 + 0.5 * feedback[a.predictor].accuracy);
+    const auto bq = b.confidence * (0.5 + 0.5 * feedback[b.predictor].accuracy);
+    if (aq != bq)
+      return aq > bq;
+    const auto ad = a.block > block ? a.block - block : block - a.block;
+    const auto bd = b.block > block ? b.block - block : block - b.block;
+    return ad == bd ? a.block < b.block : ad < bd;
+  });
+  const std::size_t budget = pressure >= 0.9 ? 4 : (pressure >= 0.75 ? 6 : 12);
+  std::size_t selected = 0;
+  for (std::size_t i = 0; i < count && selected < budget; ++i) {
+    const auto& c = candidates[i];
+    if (resident(c.block) != nullptr || pending(c.block, now) != nullptr)
       continue;
-    if (feedback.value() < 0.5) {
-      if ((now - feedback.probe) / intern_->clock_period < 4096)
-        continue;
-      feedback.probe = now;
-    }
+    auto& state = feedback[c.predictor];
+    const int64_t probe_interval = state.accuracy < 0.25 ? 8192 : 2048;
+    const bool probe = (now - state.last_probe) / intern_->clock_period >= probe_interval;
+    if (state.accuracy < 0.25 && !probe)
+      continue;
+    if (pressure >= 0.9 && c.confidence < 0.75)
+      continue;
+    const bool fill_l1 = c.confidence >= 0.5 && (state.accuracy >= 0.45 || probe);
+    if (probe && fill_l1)
+      state.last_probe = now;
     ++selected;
-    if (!issue(candidates[i], now))
-      enqueue(candidates[i], now);
+    buffered_request request{c.block, fill_l1, c.predictor, c.confidence, {}};
+    // Do not duplicate a buffered address; preserve its original deadline.
+    auto buffered = std::find_if(buffer.begin(), buffer.end(), [&](const auto& b) { return b.block == c.block; });
+    if (buffered != buffer.end())
+      defer(request);
+    else if (!issue(request, now))
+      defer(request);
   }
+}
+
+void my_prefetcher::prefetcher_cycle_operate()
+{
+  const auto now = intern_->current_time;
+  update_feedback(now);
+  if (!buffer.empty())
+    drain(now);
 }
 
 uint32_t my_prefetcher::prefetcher_cache_operate(champsim::address addr, champsim::address ip, uint8_t cache_hit, bool useful_prefetch, access_type type,
                                               uint32_t metadata_in)
 {
+  const auto now = intern_->current_time;
+  update_feedback(now);
   if (type != access_type::LOAD)
     return metadata_in;
-  const auto now = intern_->current_time;
   const auto block = champsim::block_number{addr}.to<uint64_t>();
-  auto* pc = context(ip.to<uint64_t>(), now);
-  buffer.erase(std::remove_if(buffer.begin(), buffer.end(), [block](const auto& p) { return p.block == block; }), buffer.end());
+  const auto pc = ip.to<uint64_t>();
+  const bool new_stream_line = update_stream(block, pc, now);
+  buffer.erase(std::remove_if(buffer.begin(), buffer.end(), [block](const auto& b) { return b.block == block; }), buffer.end());
+  bool potential_miss = cache_hit == 0;
   if (cache_hit != 0) {
-    if (auto* line = resident(block); line != nullptr && line->unused) {
-      // A demand use resolves our bookkeeping even if an unobserved write
-      // already consumed the simulator's prefetch bit.
-      reward(line->origin, true);
-      line->unused = false;
+    auto* line = resident(block);
+    potential_miss = useful_prefetch && (line == nullptr || line->unused_prefetch);
+    if (potential_miss) {
+      if (line != nullptr) {
+        line->unused_prefetch = false;
+        reward(line->predictor, true);
+        learn(block, pc, now, line->latency);
+      }
     }
     if (auto* request = pending(block, now); request != nullptr)
       request->valid = false;
   } else {
     auto* request = pending(block, now);
-    if (request == nullptr) {
-      request = &allocate(requests, block, now);
-      request->started = now;
-    }
-    if (!request->demand_seen) {
-      if (request->own_prefetch)
-        reward(request->origin, true, true);
+    if (request != nullptr && request->demand_seen) {
+      potential_miss = false;
+    } else {
+      if (request != nullptr && request->own_prefetch && request->fill_l1)
+        reward(request->predictor, true, true);
+      if (request != nullptr && !request->fill_l1) {
+        request->valid = false;
+        request = nullptr;
+      }
+      if (request == nullptr)
+        request = &allocate(requests, block, now);
       request->demand_seen = true;
       request->demand_time = now;
-      request->demand_pc = pc == nullptr ? 0 : pc->key;
-      request->demand_born = pc == nullptr ? time_point{} : pc->born;
+      request->pc = pc;
     }
   }
-  // Baseline coverage has first priority, including repeated hits and page ends.
-  // Only this PC's own, repeatedly useless next-line outcomes can veto it.
-  bool next_line_allowed = true;
-  if (pc != nullptr) {
-    auto& feedback = pc->feedback[NEXT_LINE];
-    if (feedback.useless >= 12 && feedback.value() < 0.2) {
-      next_line_allowed = (now - feedback.probe) / intern_->clock_period >= 1024;
-      if (next_line_allowed)
-        feedback.probe = now;
-    }
-  }
-  if (next_line_allowed && block < std::numeric_limits<uint64_t>::max() / BLOCK_SIZE) {
-    prediction next{block + 1, pc == nullptr ? 0 : pc->key, pc == nullptr ? time_point{} : pc->born, NEXT_LINE, 1, {}};
-    if (!issue(next, now))
-      enqueue(next, now);
-  }
-  const bool changed = pc == nullptr || observe(*pc, block, now);
-  if (changed)
-    predict(pc, block, now);
-  (void)useful_prefetch; // Module-owned first-use bit also covers merged requests.
+  if (potential_miss)
+    remember(block, pc, now);
+  if (potential_miss || new_stream_line)
+    predict(block, pc, now, potential_miss, new_stream_line || potential_miss);
+  if (!buffer.empty())
+    drain(now);
   return metadata_in;
 }
 
@@ -382,39 +404,36 @@ uint32_t my_prefetcher::prefetcher_cache_fill(champsim::address addr, long set, 
                                            uint32_t metadata_in)
 {
   const auto now = intern_->current_time;
+  update_feedback(now);
   const auto block = champsim::block_number{addr}.to<uint64_t>();
   duration latency{};
-  prediction origin{};
-  bool unused = false;
+  bool demand_seen = false;
+  source predictor = PC_DELTA;
+  bool own_prefetch = false;
   if (auto* request = pending(block, now); request != nullptr) {
-    latency = now - request->started;
-    origin = request->origin;
-    unused = request->own_prefetch && !request->demand_seen && prefetch != 0;
-    if (request->own_prefetch)
-      measure(origin.pc, origin.born, latency);
-    else if (request->demand_seen)
-      measure(request->demand_pc, request->demand_born, latency);
+    latency = now - request->last_used;
+    demand_seen = request->demand_seen;
+    predictor = request->predictor;
+    own_prefetch = request->own_prefetch && request->fill_l1;
+    if (demand_seen)
+      learn(block, request->pc, request->demand_time, latency);
     request->valid = false;
   }
   if (set < 0 || way < 0 || set >= intern_->NUM_SET || way >= intern_->NUM_WAY)
     return metadata_in;
   auto& line = lines.at(static_cast<std::size_t>(set) * intern_->NUM_WAY + static_cast<std::size_t>(way));
-  if (line.valid && line.unused)
-    reward(line.origin, false);
-  line = {true, block, latency, unused, origin};
+  if (line.valid && line.unused_prefetch)
+    reward(line.predictor, false);
+  // Only our tracked L1 requests supply source-attributed feedback. Unknown
+  // prefetch fills can still supply histories on the useful_prefetch callback.
+  line = {true, block, latency, prefetch != 0 && !demand_seen && own_prefetch, predictor};
   return metadata_in;
-}
-
-void my_prefetcher::prefetcher_cycle_operate()
-{
-  if (!buffer.empty())
-    drain(intern_->current_time);
 }
 
 void my_prefetcher::prefetcher_final_stats()
 {
-  constexpr std::array<const char*, SOURCE_COUNT> names{"next_line", "stride", "sequence", "spatial"};
+  constexpr std::array<const char*, SOURCE_COUNT> names{"pc_delta", "page_delta", "stride", "next_line"};
   for (std::size_t i = 0; i < SOURCE_COUNT; ++i)
-    fmt::print("StreamFusion {} issued: {} useful: {} late: {} useless: {}\n", names[i], stats[i].issued, stats[i].useful, stats[i].late, stats[i].useless);
-  fmt::print("StreamFusion expired_buffer: {}\n", expired);
+    fmt::print("Hyperion-R {} L1: {} L2: {} accuracy: {:.3f}\n", names[i], feedback[i].issued_l1, feedback[i].issued_l2, feedback[i].accuracy);
+  fmt::print("Hyperion-R latency: {} empty_training: {} expired_buffer: {}\n", latency_cycles, empty_training, expired_buffer);
 }
