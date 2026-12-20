@@ -1,58 +1,3 @@
-Part 2: Run Simulation with Prefetchers
-ChampSim provides multiple classic cache prefetchers out of the box (located in the
-prefetcher/ directory). In ChampSim, prefetchers are assigned to a specific cache level
-(such as L1D , L2C , or LLC ) directly in the JSON configuration file via the "prefetcher" key.
-Shared Evaluation Platform (Parts 2–4)
-Prefetcher comparisons in Parts 2 and 3, including leaderboard evaluation, use the platform
-below. Part 4 uses the same hardware with L1D next_line fixed for program optimization.
-Use the baseline capacities from Part 1, not your optimized Part 1 configuration.
-Use the same course-provided ChampSim version and base configuration for every run.
-Only the L1D prefetcher module and its internal predictor parameters may differ between
-prefetcher experiments. Do not modify the core, cache geometry, cache timing, replacement
-policies, memory system, or baseline prefetcher implementations for the comparison.
-Starting from the complete baseline JSON in Part 1, update the fields below in
-lab3_config.json . Preserve its CPU settings and all other baseline fields. Keep the default
-L1-to-L2 connections. The explicit lower_level: DRAM on L2C removes the LLC that
-ChampSim would otherwise insert between L2C and DRAM
-For no , next_line , or your own prefetcher, change only L1D.prefetcher and
-executable_name . Submit the configurations used, the ChampSim revision, and the
-simulation commands so the results can be reproduced.
-Note: ChampSim compiles the prefetcher into the binary, so after changing the
-prefetcher module you must re-run ./config.sh and make :
-./config.sh lab3_config.json
-make -j $(nproc)
-Tip: You can set different "executable_name" values in your JSON file (e.g.,
-"champsim_no_pf" , "champsim_next_line" , "champsim_ip_stride" ) to build distinct
-binary executables for different configurations without overwriting them.
-In this part, we will explore three L1D prefetcher configurations (The L1I and L2C settings
-remain unchanged):
-"no" : Disables prefetching for baseline comparison.
-"next_line" : A simple prefetcher that fetches the contiguous next cache block on
-access.
-"ip_stride" : An Instruction Pointer (IP) based stride prefetcher that tracks strided
-memory access patterns per instruction.
-ip_stride is attached to L1D. The Accuracy and Coverage metrics below use L1D counters
-only. Interpret these local metrics together with IPC and Speedup.
-Running the Simulations
-Let's evaluate how these prefetchers impact system performance on two prefetch-sensitive
-workloads: shell_sort and gemm .
-To run a simulation for a specific prefetcher binary, execute:
-# Example: Running ip_stride prefetcher on shell_sort and gemm
-mkdir -p results
-./bin/champsim_ip_stride --warmup-instructions 20000000 --simulationinstructions 100000000 traces/shell_sort.champsimtrace.xz >
-results/ip_stride_sort.txt
-./bin/champsim_ip_stride --warmup-instructions 20000000 --simulationinstructions 100000000 traces/gemm.champsimtrace.xz >
-results/ip_stride_gemm.txt
-Repeat this process for the binaries compiled with "no" and "next_line" .
-Hardware prefetchers rely on observing memory access patterns over time to
-train internal state tables. Setting the simulation or warmup instructions too low
-will result in inaccurate prefetcher accuracy and coverage statistics.
-For final evaluations in Parts 2 and 3, use --warmup-instructions 20000000
-(20M) and --simulation-instructions 100000000 (100M) on the same trace
-files and starting positions for every prefetcher. Collect statistics from the
-simulation phase only. You may use smaller instruction counts for debugging.
-Part 4 measures its complete analysis-function ROI with zero warmup and each
-implementation's own instruction length on the same hardware; see Part 4.
 Analyzing Statistics
 Extract these counters from CPU 0 and L1D in the course version's statistics output, and
 keep the original logs:
@@ -115,4 +60,4 @@ Workloads: shell_sort.champsimtrace.xz , gemm.champsimtrace.xz .
 Cache Hierarchy: Use the fixed shared evaluation platform above, attaching
 prefetchers to L1D .
 In total, you will run 6 simulation runs (3 prefetcher configurations × 2
-workloads).
+workloads)
