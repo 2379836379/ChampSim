@@ -1,0 +1,241 @@
+version,component,access_type,metric,core_or_channel,value
+reference,cpu0_L1D,LOAD,hit,0,5691324
+reference,cpu0_L1D,LOAD,miss,0,5166800
+reference,cpu0_L1D,LOAD,miss_merge,0,3086436
+reference,cpu0_L1D,PREFETCH,hit,0,3796200
+reference,cpu0_L1D,PREFETCH,miss,0,6047156
+reference,cpu0_L1D,PREFETCH,miss_merge,0,3912127
+reference,cpu0_L1D,RFO,hit,0,0
+reference,cpu0_L1D,RFO,miss,0,0
+reference,cpu0_L1D,RFO,miss_merge,0,0
+reference,cpu0_L1D,TRANSLATION,hit,0,3842
+reference,cpu0_L1D,TRANSLATION,miss,0,425
+reference,cpu0_L1D,TRANSLATION,miss_merge,0,95
+reference,cpu0_L1D,WRITE,hit,0,1328660
+reference,cpu0_L1D,WRITE,miss,0,6995947
+reference,cpu0_L1D,WRITE,miss_merge,0,4831194
+reference,cpu0_L1D,ALL,miss latency,,318.9197343704775
+reference,cpu0_L1D,ALL,prefetch issued,,9843356
+reference,cpu0_L1D,ALL,prefetch requested,,10974515
+reference,cpu0_L1D,ALL,useful prefetch,,63034
+reference,cpu0_L1D,ALL,useless prefetch,,2071913
+reference,cpu0_L2C,LOAD,hit,0,262281
+reference,cpu0_L2C,LOAD,miss,0,1818217
+reference,cpu0_L2C,LOAD,miss_merge,0,0
+reference,cpu0_L2C,PREFETCH,hit,0,219967
+reference,cpu0_L2C,PREFETCH,miss,0,1915062
+reference,cpu0_L2C,PREFETCH,miss_merge,0,0
+reference,cpu0_L2C,RFO,hit,0,7
+reference,cpu0_L2C,RFO,miss,0,2164746
+reference,cpu0_L2C,RFO,miss_merge,0,0
+reference,cpu0_L2C,TRANSLATION,hit,0,10
+reference,cpu0_L2C,TRANSLATION,miss,0,320
+reference,cpu0_L2C,TRANSLATION,miss_merge,0,0
+reference,cpu0_L2C,WRITE,hit,0,2164933
+reference,cpu0_L2C,WRITE,miss,0,0
+reference,cpu0_L2C,WRITE,miss_merge,0,0
+reference,cpu0_L2C,ALL,miss latency,,328.220437262429
+reference,cpu0_L2C,ALL,prefetch issued,,0
+reference,cpu0_L2C,ALL,prefetch requested,,0
+reference,cpu0_L2C,ALL,useful prefetch,,0
+reference,cpu0_L2C,ALL,useless prefetch,,0
+reference,DRAM,,AVG DBUS CONGESTED CYCLE,0,6.170864949266691
+reference,DRAM,,REFRESHES ISSUED,0,21532
+reference,DRAM,,RQ ROW_BUFFER_HIT,0,125267
+reference,DRAM,,RQ ROW_BUFFER_MISS,0,5762990
+reference,DRAM,,WQ ROW_BUFFER_HIT,0,263410
+reference,DRAM,,WQ ROW_BUFFER_MISS,0,1897723
+reference,core,,instructions,0,58816003
+reference,core,,cycles,0,258395788
+1a,cpu0_L1D,LOAD,hit,0,10413755
+1a,cpu0_L1D,LOAD,miss,0,451955
+1a,cpu0_L1D,LOAD,miss_merge,0,435053
+1a,cpu0_L1D,PREFETCH,hit,0,2751170
+1a,cpu0_L1D,PREFETCH,miss,0,1384431
+1a,cpu0_L1D,PREFETCH,miss_merge,0,1204078
+1a,cpu0_L1D,RFO,hit,0,0
+1a,cpu0_L1D,RFO,miss,0,0
+1a,cpu0_L1D,RFO,miss_merge,0,0
+1a,cpu0_L1D,TRANSLATION,hit,0,3931
+1a,cpu0_L1D,TRANSLATION,miss,0,333
+1a,cpu0_L1D,TRANSLATION,miss_merge,0,3
+1a,cpu0_L1D,WRITE,hit,0,1332793
+1a,cpu0_L1D,WRITE,miss,0,6989457
+1a,cpu0_L1D,WRITE,miss_merge,0,6761976
+1a,cpu0_L1D,ALL,miss latency,,198.53271195700924
+1a,cpu0_L1D,ALL,prefetch issued,,4135601
+1a,cpu0_L1D,ALL,prefetch requested,,10865710
+1a,cpu0_L1D,ALL,useful prefetch,,177194
+1a,cpu0_L1D,ALL,useless prefetch,,3076
+1a,cpu0_L2C,LOAD,hit,0,20
+1a,cpu0_L2C,LOAD,miss,0,17021
+1a,cpu0_L2C,LOAD,miss_merge,0,0
+1a,cpu0_L2C,PREFETCH,hit,0,2918
+1a,cpu0_L2C,PREFETCH,miss,0,177435
+1a,cpu0_L2C,PREFETCH,miss_merge,0,0
+1a,cpu0_L2C,RFO,hit,0,9
+1a,cpu0_L2C,RFO,miss,0,227472
+1a,cpu0_L2C,RFO,miss_merge,0,0
+1a,cpu0_L2C,TRANSLATION,hit,0,11
+1a,cpu0_L2C,TRANSLATION,miss,0,319
+1a,cpu0_L2C,TRANSLATION,miss_merge,0,0
+1a,cpu0_L2C,WRITE,hit,0,227467
+1a,cpu0_L2C,WRITE,miss,0,3
+1a,cpu0_L2C,WRITE,miss_merge,0,0
+1a,cpu0_L2C,ALL,miss latency,,224.81243387864305
+1a,cpu0_L2C,ALL,prefetch issued,,0
+1a,cpu0_L2C,ALL,prefetch requested,,0
+1a,cpu0_L2C,ALL,useful prefetch,,0
+1a,cpu0_L2C,ALL,useless prefetch,,0
+1a,DRAM,,AVG DBUS CONGESTED CYCLE,0,8.576364620487697
+1a,DRAM,,REFRESHES ISSUED,0,5795
+1a,DRAM,,RQ ROW_BUFFER_HIT,0,13165
+1a,DRAM,,RQ ROW_BUFFER_MISS,0,409020
+1a,DRAM,,WQ ROW_BUFFER_HIT,0,84695
+1a,DRAM,,WQ ROW_BUFFER_MISS,0,139236
+1a,core,,instructions,0,70439881
+1a,core,,cycles,0,69544473
+1b,cpu0_L1D,LOAD,hit,0,8366322
+1b,cpu0_L1D,LOAD,miss,0,448882
+1b,cpu0_L1D,LOAD,miss_merge,0,432533
+1b,cpu0_L1D,PREFETCH,hit,0,1388878
+1b,cpu0_L1D,PREFETCH,miss,0,698111
+1b,cpu0_L1D,PREFETCH,miss_merge,0,549717
+1b,cpu0_L1D,RFO,hit,0,0
+1b,cpu0_L1D,RFO,miss,0,0
+1b,cpu0_L1D,RFO,miss_merge,0,0
+1b,cpu0_L1D,TRANSLATION,hit,0,3928
+1b,cpu0_L1D,TRANSLATION,miss,0,335
+1b,cpu0_L1D,TRANSLATION,miss_merge,0,5
+1b,cpu0_L1D,WRITE,hit,0,33305
+1b,cpu0_L1D,WRITE,miss,0,6240982
+1b,cpu0_L1D,WRITE,miss_merge,0,6045504
+1b,cpu0_L1D,ALL,miss latency,,197.8159614332154
+1b,cpu0_L1D,ALL,prefetch issued,,2086989
+1b,cpu0_L1D,ALL,prefetch requested,,8815204
+1b,cpu0_L1D,ALL,useful prefetch,,145738
+1b,cpu0_L1D,ALL,useless prefetch,,2575
+1b,cpu0_L2C,LOAD,hit,0,11
+1b,cpu0_L2C,LOAD,miss,0,16477
+1b,cpu0_L2C,LOAD,miss_merge,0,0
+1b,cpu0_L2C,PREFETCH,hit,0,3464
+1b,cpu0_L2C,PREFETCH,miss,0,144930
+1b,cpu0_L2C,PREFETCH,miss_merge,0,0
+1b,cpu0_L2C,RFO,hit,0,1
+1b,cpu0_L2C,RFO,miss,0,195477
+1b,cpu0_L2C,RFO,miss_merge,0,0
+1b,cpu0_L2C,TRANSLATION,hit,0,11
+1b,cpu0_L2C,TRANSLATION,miss,0,319
+1b,cpu0_L2C,TRANSLATION,miss_merge,0,0
+1b,cpu0_L2C,WRITE,hit,0,195460
+1b,cpu0_L2C,WRITE,miss,0,2
+1b,cpu0_L2C,WRITE,miss_merge,0,0
+1b,cpu0_L2C,ALL,miss latency,,229.50503827582145
+1b,cpu0_L2C,ALL,prefetch issued,,0
+1b,cpu0_L2C,ALL,prefetch requested,,0
+1b,cpu0_L2C,ALL,useful prefetch,,0
+1b,cpu0_L2C,ALL,useless prefetch,,0
+1b,DRAM,,AVG DBUS CONGESTED CYCLE,0,8.825804201745425
+1b,DRAM,,REFRESHES ISSUED,0,4231
+1b,DRAM,,RQ ROW_BUFFER_HIT,0,13537
+1b,DRAM,,RQ ROW_BUFFER_MISS,0,343622
+1b,DRAM,,WQ ROW_BUFFER_HIT,0,83788
+1b,DRAM,,WQ ROW_BUFFER_MISS,0,107595
+1b,core,,instructions,0,68904863
+1b,core,,cycles,0,50782168
+1c,cpu0_L1D,LOAD,hit,0,8410663
+1c,cpu0_L1D,LOAD,miss,0,404847
+1c,cpu0_L1D,LOAD,miss_merge,0,379297
+1c,cpu0_L1D,PREFETCH,hit,0,1396660
+1c,cpu0_L1D,PREFETCH,miss,0,685162
+1c,cpu0_L1D,PREFETCH,miss_merge,0,545936
+1c,cpu0_L1D,RFO,hit,0,0
+1c,cpu0_L1D,RFO,miss,0,0
+1c,cpu0_L1D,RFO,miss_merge,0,0
+1c,cpu0_L1D,TRANSLATION,hit,0,3920
+1c,cpu0_L1D,TRANSLATION,miss,0,343
+1c,cpu0_L1D,TRANSLATION,miss_merge,0,8
+1c,cpu0_L1D,WRITE,hit,0,26379
+1c,cpu0_L1D,WRITE,miss,0,2053779
+1c,cpu0_L1D,WRITE,miss_merge,0,1923830
+1c,cpu0_L1D,ALL,miss latency,,186.74696723733646
+1c,cpu0_L1D,ALL,prefetch issued,,2081822
+1c,cpu0_L1D,ALL,prefetch requested,,8815510
+1c,cpu0_L1D,ALL,useful prefetch,,136557
+1c,cpu0_L1D,ALL,useless prefetch,,2590
+1c,cpu0_L2C,LOAD,hit,0,0
+1c,cpu0_L2C,LOAD,miss,0,25691
+1c,cpu0_L2C,LOAD,miss_merge,0,0
+1c,cpu0_L2C,PREFETCH,hit,0,3966
+1c,cpu0_L2C,PREFETCH,miss,0,135260
+1c,cpu0_L2C,PREFETCH,miss_merge,0,0
+1c,cpu0_L2C,RFO,hit,0,0
+1c,cpu0_L2C,RFO,miss,0,129949
+1c,cpu0_L2C,RFO,miss_merge,0,0
+1c,cpu0_L2C,TRANSLATION,hit,0,9
+1c,cpu0_L2C,TRANSLATION,miss,0,326
+1c,cpu0_L2C,TRANSLATION,miss_merge,0,0
+1c,cpu0_L2C,WRITE,hit,0,129921
+1c,cpu0_L2C,WRITE,miss,0,2
+1c,cpu0_L2C,WRITE,miss_merge,0,0
+1c,cpu0_L2C,ALL,miss latency,,226.05317116331554
+1c,cpu0_L2C,ALL,prefetch issued,,0
+1c,cpu0_L2C,ALL,prefetch requested,,0
+1c,cpu0_L2C,ALL,useful prefetch,,0
+1c,cpu0_L2C,ALL,useless prefetch,,0
+1c,DRAM,,AVG DBUS CONGESTED CYCLE,0,9.292467831796214
+1c,DRAM,,REFRESHES ISSUED,0,3566
+1c,DRAM,,RQ ROW_BUFFER_HIT,0,2826
+1c,DRAM,,RQ ROW_BUFFER_MISS,0,288384
+1c,DRAM,,WQ ROW_BUFFER_HIT,0,60126
+1c,DRAM,,WQ ROW_BUFFER_MISS,0,65149
+1c,core,,instructions,0,64711741
+1c,core,,cycles,0,42796921
+2,cpu0_L1D,LOAD,hit,0,9316470
+2,cpu0_L1D,LOAD,miss,0,219574
+2,cpu0_L1D,LOAD,miss_merge,0,185095
+2,cpu0_L1D,PREFETCH,hit,0,1286654
+2,cpu0_L1D,PREFETCH,miss,0,498407
+2,cpu0_L1D,PREFETCH,miss_merge,0,401731
+2,cpu0_L1D,RFO,hit,0,0
+2,cpu0_L1D,RFO,miss,0,0
+2,cpu0_L1D,RFO,miss_merge,0,0
+2,cpu0_L1D,TRANSLATION,hit,0,1918
+2,cpu0_L1D,TRANSLATION,miss,0,158
+2,cpu0_L1D,TRANSLATION,miss_merge,0,5
+2,cpu0_L1D,WRITE,hit,0,1819570
+2,cpu0_L1D,WRITE,miss,0,513607
+2,cpu0_L1D,WRITE,miss_merge,0,448836
+2,cpu0_L1D,ALL,miss latency,,195.14728951261642
+2,cpu0_L1D,ALL,prefetch issued,,1785061
+2,cpu0_L1D,ALL,prefetch requested,,9536044
+2,cpu0_L1D,ALL,useful prefetch,,63077
+2,cpu0_L1D,ALL,useless prefetch,,33591
+2,cpu0_L2C,LOAD,hit,0,253
+2,cpu0_L2C,LOAD,miss,0,34256
+2,cpu0_L2C,LOAD,miss_merge,0,0
+2,cpu0_L2C,PREFETCH,hit,0,6712
+2,cpu0_L2C,PREFETCH,miss,0,89964
+2,cpu0_L2C,PREFETCH,miss_merge,0,0
+2,cpu0_L2C,RFO,hit,0,7
+2,cpu0_L2C,RFO,miss,0,64764
+2,cpu0_L2C,RFO,miss_merge,0,0
+2,cpu0_L2C,TRANSLATION,hit,0,9
+2,cpu0_L2C,TRANSLATION,miss,0,144
+2,cpu0_L2C,TRANSLATION,miss_merge,0,0
+2,cpu0_L2C,WRITE,hit,0,64741
+2,cpu0_L2C,WRITE,miss,0,17
+2,cpu0_L2C,WRITE,miss_merge,0,0
+2,cpu0_L2C,ALL,miss latency,,199.45455278732823
+2,cpu0_L2C,ALL,prefetch issued,,0
+2,cpu0_L2C,ALL,prefetch requested,,0
+2,cpu0_L2C,ALL,useful prefetch,,0
+2,cpu0_L2C,ALL,useless prefetch,,0
+2,DRAM,,AVG DBUS CONGESTED CYCLE,0,9.780444157188974
+2,DRAM,,REFRESHES ISSUED,0,2865
+2,DRAM,,RQ ROW_BUFFER_HIT,0,3216
+2,DRAM,,RQ ROW_BUFFER_MISS,0,185869
+2,DRAM,,WQ ROW_BUFFER_HIT,0,7403
+2,DRAM,,WQ ROW_BUFFER_MISS,0,53099
+2,core,,instructions,0,67480306
+2,core,,cycles,0,34382408

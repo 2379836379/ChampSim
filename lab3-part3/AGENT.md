@@ -87,3 +87,28 @@ Keep predictor tables and timing state continuous across the
 warmup/measurement boundary; ChampSim resets its native measurement
 counters itself. Track rejected requests, repeated accesses, fills, and stale entries
 consistently.
+Features that are not required to implement
+For this ChampSim lab, focus on predictor behavior rather than reproducing Hyperion's
+physical storage layout. The following simplifications are permitted within the shared
+evaluation platform; they do not permit changing cache timing, queues, or memory-system
+limits:
+Unified tables: As described, Hyperion records histories and deltas for both individual
+PCs and individual pages. However, this can lead to redundant records. To reduce the
+used hardware, Hyperion merges the actual entries of PC and page tables into unified
+history/delta tables, and only uses separate indexing tables. In your implementation,
+you can just use two separate tables.
+Prefetch buffer: A separate Hyperion-style retry buffer is optional. Respect the return
+value of prefetch_line() in the course version: a rejected request must not be
+recorded as successfully issued. You may drop rejected predictions or defer them
+through prefetcher_cycle_operate() without changing the simulator's queue limits.
+Timestamp and latency recording: Use module-owned tables to record request and
+fill timestamps rather than adding fields to cache blocks or MSHRs. Use one consistent
+simulated time source as described in Part 3.
+Dynamic cache-level selection: Reproducing Hyperion's confidence-based choice of
+fill level is optional. Use the course version's prefetch_line() interface if your design
+selects a fill destination, while keeping the prefetcher attached to L1D and preserving
+the shared cache hierarchy.
+Additional prediction on prefetch fill: You need not reproduce Hyperion's extra
+prediction trigger on a prefetch fill. In prefetcher_cache_fill() , the prefetch
+argument identifies prefetch fills in the interface shown in Part 3; you may still use this
+callback to maintain timestamps and per-line state.

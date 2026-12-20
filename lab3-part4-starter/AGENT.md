@@ -35,3 +35,16 @@ working set that is actually reused, and justify your final implementation with
 measurements.
 Your report should let a reader follow a change from code to access pattern, from access
 pattern to cache behavior, and from cache behavior to complete-task cycles. Correctnessonly inputs are fine for debugging, but their performance is not the official result.
+
+Deliverables
+Submit:
+1. Your final student.cc , any added helpers, the complete starter sources and build files,
+and the fixed JSON. Identify every intermediate version used in the report.
+2. The correctness-check output, and the reference and final traces with their capture
+metadata and logs.
+3. Native ChampSim JSON and stdout logs for the baseline and all reported versions, plus
+the raw counter CSV and your independently calculated metric tables.
+4. The report's design progression, controlled experiments, working-set reasoning and
+final choice. Record the compiler and ChampSim versions, the exact
+build/capture/simulation commands, and the mapping from sources to results.
+See Submission for the combined project archive and grading breakdown.
