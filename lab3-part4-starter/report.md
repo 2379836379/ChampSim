@@ -203,8 +203,15 @@ L2 的需求 LOAD miss 增加，但预取及写分配相关缺失显著减少，
 - [comparisons.csv](report-data/comparisons.csv)：相邻版本增量加速比，以及周期、指令、LOAD miss 和 DRAM 请求的百分比变化。
 - [provenance.csv](report-data/provenance.csv)：输入文件路径、stats 和 trace 哈希、采集二进制与 tracer 哈希、当前版本源码/Makefile/硬件 JSON 哈希。
 
+### 8.2 make check
+- results/student-check1a.log
+- results/student-check1b.log
+- results/student-check1c.log
+- results/student-check2.log
 
 ### 8.3 复测方法
+
+复测 1a/1b/1c 时同步替换源码、trace 名称、metadata 路径和结果名称。
 
 ```bash
 cd "$CHAMPSIM_ROOT/lab3-part4-starter"
@@ -224,4 +231,4 @@ N_STUDENT=$(python3 -c 'import json; print(json.load(open("traces/student-2-reru
   traces/student-2-rerun.champsimtrace.xz > results/student-2-rerun.log
 ```
 
-复测 1a/1b/1c 时同步替换源码、trace 名称、metadata 路径和结果名称，并保存对应 `make check` 输出、编译器版本、编译命令、源码快照及模拟器来源。只有参考源码、工具链、输入、tracer、硬件和完整 ROI 方法都一致时才复用已有 Reference。
+

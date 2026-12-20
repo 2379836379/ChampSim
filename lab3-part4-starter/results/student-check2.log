@@ -1,0 +1,2 @@
+./bin/telemetry_student --check
+{"checks":37,"passed":true}

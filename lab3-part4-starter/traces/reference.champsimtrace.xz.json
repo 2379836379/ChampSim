@@ -1,0 +1,33 @@
+{
+  "format": "course-champsim-input_instr-64",
+  "version": 1,
+  "roi_instructions": 58816003,
+  "padding_instructions": 8192,
+  "warmup_instructions": 0,
+  "binary_sha256": "90770c699b5cf3c052479afed7bbf111fbf76b38c69141e08f560af9dd29ff84",
+  "tracer_sha256": "84ac0a12800138e6ef7543bfa39f9e7e059f5ae62f863719800b3c6fe4eaa220",
+  "trace_sha256": "02c7a2f320537456de6a0d12c27351cd1f920f7747ddd4bee8fd4c371ddad76f",
+  "command": [
+    "/champsim/lab3-part4-starter/bin/telemetry_reference",
+    "--times",
+    "512",
+    "--devices",
+    "64",
+    "--seed",
+    "123",
+    "--pattern",
+    "stress"
+  ],
+  "driver_result": {
+    "implementation": "reference",
+    "times": 512,
+    "devices": 64,
+    "channels": 16,
+    "stages": 4,
+    "history": 4,
+    "seed": 123,
+    "pattern": "stress",
+    "checksum": 14002531831078925779,
+    "verified": true
+  }
+}

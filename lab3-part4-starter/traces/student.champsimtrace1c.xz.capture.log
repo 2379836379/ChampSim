@@ -1,0 +1,5 @@
+Found start symbol 'roi_begin' in image /champsim/lab3-part4-starter/bin/telemetry_student
+Found stop symbol 'roi_end' in image /champsim/lab3-part4-starter/bin/telemetry_student
+[PIN] Started tracing at IP: 0x0x403aa0
+[PIN] Stopped tracing at IP: 0x0x403ab0 after 64711741 instructions
+{"implementation":"student","times":512,"devices":64,"channels":16,"stages":4,"history":4,"seed":123,"pattern":"stress","checksum":14002531831078925779,"verified":true}
