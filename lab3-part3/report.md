@@ -1,6 +1,6 @@
 # Lab 3 Part 3
 
-## 本地测试得分：
+## 本地测试得分：124.918602
 
 local-result.json
 
