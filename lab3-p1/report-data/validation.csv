@@ -1,0 +1,7 @@
+run,warmup_target,actual_warmup_instructions,roi_target,actual_roi_instructions,completed,cpu_and_load_text_json_agree,caches_absent_in_text_but_zero_in_json
+baseline_capacity,20000000,20000002,100000000,100000000,True,True,
+1.3B_capacity,20000000,20000003,100000000,100000002,True,True,
+1.3C_capacity,20000000,20000002,100000000,100000003,True,True,
+1.4A_conflict,20000000,20000004,100000000,100000002,True,True,
+baseline_conflict,20000000,20000003,100000000,100000003,True,True,
+1.4C_conflict,20000000,20000001,100000000,100000002,True,True,L2C

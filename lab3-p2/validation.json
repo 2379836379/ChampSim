@@ -1,0 +1,103 @@
+{
+  "input_directory": "p2",
+  "run_count": 6,
+  "all_log_checks_passed": true,
+  "ratios": "Decimal fractions, not percentages; N/A for undefined metrics",
+  "checks_scope": "Completion, instruction targets, trace paths, counter identities and ROI consistency only",
+  "historical_revision_verified": false,
+  "historical_build_configuration_verified": false,
+  "historical_trace_hash_and_start_position_verified": false,
+  "prefetcher_labels": "Inferred from supplied filenames; not printed in the logs",
+  "runs": [
+    {
+      "log": "p2/no_sort.txt",
+      "sha256": "9e45cc3c6ef3d1ca84cf6bd45ae5a430a58af4e6d53ea96bf1939310cb503254",
+      "trace_path_reported": "traces/shell_sort.champsimtrace.xz",
+      "warmup_target": 20000000,
+      "warmup_completed_instructions": 20000001,
+      "simulation_target": 100000000,
+      "measured_instructions": 100000001,
+      "completed": true,
+      "counter_checks_passed": true,
+      "source_lines": {
+        "cpu": 33,
+        "l1d_prefetch": 65
+      }
+    },
+    {
+      "log": "p2/next_line_sort.txt",
+      "sha256": "ed3cb3a1680c485b1eec7fb7e732faa7f69d447736aa8172c3452244fef81b1f",
+      "trace_path_reported": "traces/shell_sort.champsimtrace.xz",
+      "warmup_target": 20000000,
+      "warmup_completed_instructions": 20000001,
+      "simulation_target": 100000000,
+      "measured_instructions": 100000004,
+      "completed": true,
+      "counter_checks_passed": true,
+      "source_lines": {
+        "cpu": 33,
+        "l1d_prefetch": 65
+      }
+    },
+    {
+      "log": "p2/ip_stride_sort.txt",
+      "sha256": "3c5ff7fb6144a45c6a11f1370dde1fbc1450c9d7d3db5cf8dbca2d7bccd106f8",
+      "trace_path_reported": "traces/shell_sort.champsimtrace.xz",
+      "warmup_target": 20000000,
+      "warmup_completed_instructions": 20000001,
+      "simulation_target": 100000000,
+      "measured_instructions": 100000001,
+      "completed": true,
+      "counter_checks_passed": true,
+      "source_lines": {
+        "cpu": 33,
+        "l1d_prefetch": 65
+      }
+    },
+    {
+      "log": "p2/no_gemm.txt",
+      "sha256": "cf96737d84d3e887d1bdf1cb04373076b471d93130acd7c40aa26f0aee99341d",
+      "trace_path_reported": "traces/gemm.champsimtrace.xz",
+      "warmup_target": 20000000,
+      "warmup_completed_instructions": 20000000,
+      "simulation_target": 100000000,
+      "measured_instructions": 100000004,
+      "completed": true,
+      "counter_checks_passed": true,
+      "source_lines": {
+        "cpu": 33,
+        "l1d_prefetch": 65
+      }
+    },
+    {
+      "log": "p2/next_line_gemm.txt",
+      "sha256": "69a81799189cfa762f0656dc8a86f8e2324b70742ab963e93b6c7b9b5abf6687",
+      "trace_path_reported": "traces/gemm.champsimtrace.xz",
+      "warmup_target": 20000000,
+      "warmup_completed_instructions": 20000000,
+      "simulation_target": 100000000,
+      "measured_instructions": 100000004,
+      "completed": true,
+      "counter_checks_passed": true,
+      "source_lines": {
+        "cpu": 33,
+        "l1d_prefetch": 65
+      }
+    },
+    {
+      "log": "p2/ip_stride_gemm.txt",
+      "sha256": "6ac658d0be3888d5158385524beeb0c4fb2aebda834020f0af74c6fd0e44c38b",
+      "trace_path_reported": "traces/gemm.champsimtrace.xz",
+      "warmup_target": 20000000,
+      "warmup_completed_instructions": 20000000,
+      "simulation_target": 100000000,
+      "measured_instructions": 100000004,
+      "completed": true,
+      "counter_checks_passed": true,
+      "source_lines": {
+        "cpu": 33,
+        "l1d_prefetch": 65
+      }
+    }
+  ]
+}

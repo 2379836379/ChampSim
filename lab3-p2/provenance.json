@@ -1,0 +1,27 @@
+{
+  "purpose": "Analysis of six supplied p2 logs; no simulations were run for this report.",
+  "repository_revision_at_analysis": "d77455477c4afd0fab2aadc77d5ae5b6fc72142f",
+  "tracked_worktree_clean_at_analysis": true,
+  "historical_simulator_revision": null,
+  "historical_build_configurations": null,
+  "historical_trace_hashes_and_start_positions": null,
+  "prefetcher_identity_source": "Supplied log filenames; log contents do not identify the compiled module.",
+  "configuration_sources": {
+    "configs/baseline_lab3_config1.json": "Byte-for-byte snapshot of current repository lab3_config1.json; not a recovered historical build configuration.",
+    "configs/observed_lab3_config2.json": "Byte-for-byte snapshot of current repository lab3_config2.json; not verified as the source of the supplied logs.",
+    "configs/reference_*.json": "New reference configurations derived from lab3_config1.json, differing only in executable_name and L1D.prefetcher; not used to produce supplied logs."
+  },
+  "current_source_files_sha256": {
+    "lab3_config1.json": "641718cc3d590f692528ccc00f4619466ecbf42ba6bc85e409e26aff40b48edb",
+    "lab3_config2.json": "0cb871d269cf5acaf151934acfe077ca7c3c1ff0e52205cec38be9af8b4eba52",
+    "inc/defaults.hpp": "aa9cf5dd2278930754833f3085cdc4e48e4be2a1c4ed91361b26dd48f88641e2",
+    "src/cache.cc": "5ee8708e9bce73940bb2a53d564168996d05d9a6943cf8d4911d8dc1d1a756de",
+    "prefetcher/next_line/next_line.cc": "a17acaceb56b8831f2003cba89f79f85d31d30044db32e651582e9e8ec382b33",
+    "prefetcher/ip_stride/ip_stride.cc": "3e4278abec98bdd2cf9a98f0c0cd417c712db997462e17123c47820b1f314c5e",
+    "prefetcher/ip_stride/ip_stride.h": "2cacd9eda9ed1c6bded8ba151c91fd1e38625df7cd50c4abf04d5e477cde61c2"
+  },
+  "current_trace_files_sha256": {
+    "traces/shell_sort.champsimtrace.xz": "4b101c6010e25a2ca74bd4ae1f0a236f884f28d4d317a08ef870df1f57036642",
+    "traces/gemm.champsimtrace.xz": "9a098d33d1f76561b2e35e954051a559b133cc2e595766cd7bd13f3282c89ba9"
+  }
+}
