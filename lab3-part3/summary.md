@@ -1,6 +1,4 @@
-# Hyperion 论文阅读总结
-
-论文：Yujie Cui, Wei Chen, Xu Cheng, Jiangfang Yi. *Hyperion: A Highly Effective Page and PC Based Delta Prefetcher*. ACM TACO, 21(4), Article 68, 2024. DOI：[10.1145/3675398](https://doi.org/10.1145/3675398)。
+# 论文总结
 
 Hyperion 是一种面向 L1D 的局部 delta 预取器。它同时从 PC 和页面两个视角学习访存规律，结合实际取数时延筛选能够及时到达的预测，再根据置信度、缓存反馈和队列状态控制预取。其目标是在有限硬件资源下同时提高准确率和缺失覆盖率。
 

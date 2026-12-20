@@ -37,6 +37,8 @@
 
 每个 PC 分别维护 next-line、stride、sequence、spatial 的 useful/useless/late。首次需求使用和在途需求合并均记有用，在途合并另记 late；未使用淘汰记无用。使用带初始先验和计数衰减的局部估计，不再通过全局来源准确率关闭其他 PC。附加来源有用率低于 0.5 时暂停，只保留每 4,096 周期一次的探测。请求和行状态保存原 PC 上下文的创建时间，延迟反馈不会归入已替换的新上下文。
 
+next-line 优先不是 IPC 的保底承诺：去重、按 PC 抑制和附加预测仍会改变队列竞争及缓存替换。评分应以固定平台的实际 IPC 为准，不能由准确率或预测数量推导。
+
 ## 请求生命周期与平台约束
 
 - 仅 `prefetch_line()` 返回成功才登记已发出、来源和开始时间。失败后退避一个周期并暂存预测。
@@ -54,3 +56,20 @@
 本轮性能对照由 `lab3-auto-run.py` 的 `DEFAULT_CONFIG` 生成三个独立配置，只替换 L1D 预取器或候选实现。三者均使用课程的 **bimodal** 分支预测器，避免以默认 hashed_perceptron 的短测误判正式平台效果。对照包括 next_line、在线得分 81.37 的旧源码以及新版。原版源码和二进制、完整日志保存在 `/tmp/champsim-structural/`。
 
 由于环境原有中间构建目录不可写，构建使用 `/tmp/champsim-lab3-build/.csconfig`，最终仍输出 `bin/champsim_my_prefetcher`。线上重新构建时只需提交 `prefetcher/my_prefetcher/my_prefetcher.h` 和 `my_prefetcher.cc`，课程评测脚本会规范化平台配置。
+
+## 本轮实测结果
+
+构建通过，21 个定向测试、134 条断言通过。下面使用 `100 × GM(候选 IPC / next_line IPC)` 计算本地相对分数；正式课程使用更长的测量区间。
+
+16 条 trace 的 **100K 预热、1M 测量**本地相对分数为 **119.08**；81.37 分旧版在同一短测中的分数为 **121.10**。因此短测不代表在线得分，也不能据此认定新版整体更快。完整逐 trace 结果及源码摘要见 `validation.json`。
+
+另对两条代表性 trace 使用 **20M 预热、2M 测量**，检查进入课程测量起点后的表现：
+
+| trace | next_line IPC | 新版 IPC | 新版/next_line |
+| --- | --- | --- | --- |
+| shell_sort.champsimtrace.xz | 0.5803 | 0.7459 | 1.2855× |
+| cache-1.champsimtrace.xz | 1.2072 | 1.4626 | 1.2116× |
+
+这些结果仍不足以确认在线达到 100：预热长度、测量阶段和 trace 集合都会影响结论。本轮未运行完整 16 条 trace 的 20M/100M，也未获得新版在线分数。短测中 `cache-4` 为 next_line 的约 0.846 倍，仍存在退化；下一轮应以在线结果决定是否保留此结构。
+
+最终交付 `bin/champsim_my_prefetcher` 与本轮测试的 `structural-final` 二进制一致。日志、规范化配置、各版本对照和旧版源码备份在 `/tmp/champsim-structural/`；源码提交只需 `my_prefetcher.h` 和 `my_prefetcher.cc`。
