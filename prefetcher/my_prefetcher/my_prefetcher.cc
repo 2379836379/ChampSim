@@ -294,21 +294,23 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
   std::array<candidate, 2 * DELTA_COUNT + MAX_STRIDE_LOOKAHEAD + 2> candidates{};
   std::size_t count = 0;
   const auto pressure = intern_->get_mshr_occupancy_ratio();
-  auto add = [&](int64_t delta, double confidence, source predictor, bool cross_page) {
+  auto add = [&](int64_t delta, double confidence, source predictor, bool cross_page, uint64_t stream_distance = 0) {
     const auto target = static_cast<int64_t>(block) + delta;
     if (delta == 0 || target < 0 || static_cast<uint64_t>(target) > std::numeric_limits<uint64_t>::max() / BLOCK_SIZE)
       return;
     const auto key = static_cast<uint64_t>(target);
     if (!cross_page && region(key) != region(block))
       return;
+    const auto distance = stream_distance != 0 ? stream_distance : (key > block ? key - block : block - key);
     auto old = std::find_if(candidates.begin(), candidates.begin() + count, [key](const auto& c) { return c.block == key; });
     const auto quality = confidence * (0.5 + 0.5 * feedback[predictor].accuracy);
     if (old != candidates.begin() + count) {
       const auto old_quality = old->confidence * (0.5 + 0.5 * feedback[old->predictor].accuracy);
-      if (quality > old_quality)
-        *old = {key, confidence, predictor};
+      // A speculative page link must not demote an independently predicted line.
+      if (old->predictor == PAGE_LINK || (predictor != PAGE_LINK && quality > old_quality))
+        *old = {key, confidence, predictor, distance};
     } else if (count < candidates.size()) {
-      candidates[count++] = {key, confidence, predictor};
+      candidates[count++] = {key, confidence, predictor, distance};
     }
   };
   auto collect = [&](delta_entry* entry, source predictor) {
@@ -337,14 +339,15 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
     const bool confirmed = link != nullptr && link->pc == pc && link->confidence >= 2;
     const auto page_lines = static_cast<int64_t>(REGION_BYTES / BLOCK_SIZE);
     const auto offset = static_cast<int64_t>(block) % page_lines;
-    auto add_link = [&](int64_t next_offset) {
+    auto add_link = [&](int64_t next_offset, int64_t steps) {
       if (next_offset < 0 || next_offset >= page_lines)
         return;
       const auto target = static_cast<int64_t>(link->next_page) * page_lines + next_offset;
-      add(target - static_cast<int64_t>(block), link->confidence >= 3 ? 0.96 : 0.82, PAGE_LINK, true);
+      // Physical page numbers do not preserve stream order across a remapping.
+      add(target - static_cast<int64_t>(block), link->confidence >= 3 ? 0.96 : 0.82, PAGE_LINK, true, static_cast<uint64_t>(steps));
     };
     if (confirmed && link->single_line && stream->single_line)
-      add_link(offset + link->offset_delta);
+      add_link(offset + link->offset_delta, 1);
     if (stream != nullptr && stream->matching && stream->confidence >= 2) {
       const auto lead = (latency_cycles + std::max<int64_t>(stream->interval, 1) - 1) / std::max<int64_t>(stream->interval, 1);
       auto depth = std::clamp<int64_t>(lead + 2, 2, stream->confidence >= 4 ? 8 : 4);
@@ -359,26 +362,36 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
         if (offset + delta >= 0 && offset + delta < page_lines)
           add(delta, stream->confidence >= 4 ? 0.97 : 0.85, STRIDE, false);
         else if (continue_stream)
-          add_link(offset + delta - wrap);
+          add_link(offset + delta - wrap, i);
       }
     }
     add(1, 0.6, NEXT_LINE, false);
   }
   std::sort(candidates.begin(), candidates.begin() + count, [&](const auto& a, const auto& b) {
+    if ((a.predictor == PAGE_LINK) != (b.predictor == PAGE_LINK))
+      return b.predictor == PAGE_LINK;
     const auto aq = a.confidence * (0.5 + 0.5 * feedback[a.predictor].accuracy);
     const auto bq = b.confidence * (0.5 + 0.5 * feedback[b.predictor].accuracy);
     if (aq != bq)
       return aq > bq;
-    const auto ad = a.block > block ? a.block - block : block - a.block;
-    const auto bd = b.block > block ? b.block - block : block - b.block;
-    return ad == bd ? a.block < b.block : ad < bd;
+    return a.distance == b.distance ? a.block < b.block : a.distance < b.distance;
   });
   const std::size_t budget = pressure >= 0.9 ? 4 : (pressure >= 0.75 ? 6 : 12);
+  std::size_t links_left = pressure >= 0.75 ? 0 : (pressure >= 0.5 ? 1 : 2);
   std::size_t selected = 0;
   for (std::size_t i = 0; i < count && selected < budget; ++i) {
     const auto& c = candidates[i];
     if (resident(c.block) != nullptr || pending(c.block, now) != nullptr)
       continue;
+    if (c.predictor == PAGE_LINK) {
+      // Links sort last. Leave a quarter of the local PQ free and avoid
+      // triggering shared backoff or queuing speculative retries.
+      if (links_left == 0 || !buffer.empty() || now < retry_time)
+        break;
+      const auto reserved = std::max<std::size_t>(1, intern_->PQ_SIZE / 4);
+      if (intern_->get_pq_occupancy().back() + reserved >= intern_->PQ_SIZE)
+        break;
+    }
     auto& state = feedback[c.predictor];
     const int64_t probe_interval = state.accuracy < 0.25 ? 8192 : 2048;
     const bool probe = (now - state.last_probe) / intern_->clock_period >= probe_interval;
@@ -391,6 +404,12 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
       state.last_probe = now;
     ++selected;
     buffered_request request{c.block, fill_l1, c.predictor, c.confidence, {}};
+    if (c.predictor == PAGE_LINK) {
+      --links_left;
+      if (!issue(request, now))
+        break;
+      continue;
+    }
     // Do not duplicate a buffered address; preserve its original deadline.
     auto buffered = std::find_if(buffer.begin(), buffer.end(), [&](const auto& b) { return b.block == c.block; });
     if (buffered != buffer.end())

@@ -88,6 +88,7 @@ class my_prefetcher : public champsim::modules::prefetcher
     uint64_t block = 0;
     double confidence = 0;
     source predictor = PC_DELTA;
+    uint64_t distance = 0;
   };
   struct source_feedback {
     uint64_t useful = 0;

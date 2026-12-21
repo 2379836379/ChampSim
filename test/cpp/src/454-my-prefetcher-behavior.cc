@@ -245,6 +245,42 @@ TEST_CASE("A repeated dense stream continues into its learned physical page in e
   REQUIRE(access::request(f.p, static_cast<uint64_t>(edge + direction)) == nullptr);
 }
 
+TEST_CASE("A forward stream into a lower physical page prefers the first lines and leaves PQ space", "[my_prefetcher][page_link]")
+{
+  fixture f;
+  f.cache.PQ_SIZE = 8;
+  for (int pass = 0; pass < 3; ++pass) {
+    for (uint64_t block = 690; block <= 703; ++block)
+      access::observe(f.p, test_pc, block);
+    if (pass != 2)
+      access::observe(f.p, test_pc, 128);
+  }
+  SECTION("Only the nearest two stream steps are sent") {
+    access::predict(f.p, test_pc, 703, false, true);
+    REQUIRE(access::request(f.p, 128) != nullptr);
+    REQUIRE(access::request(f.p, 129) != nullptr);
+    REQUIRE(f.cache.sim_stats.pf_issued == 2);
+  }
+  SECTION("An independent delta takes the last unreserved slot") {
+    for (uint64_t block = 20; block < 25; ++block)
+      REQUIRE(access::issue(f.p, block));
+    access::seed_delta(f.p, test_pc, -30, false, 6);
+    access::predict(f.p, test_pc, 703);
+    REQUIRE(access::request(f.p, 673) != nullptr);
+    REQUIRE(f.cache.sim_stats.pf_requested == 6);
+    REQUIRE(access::buffer(f.p).empty());
+  }
+  SECTION("A full queue cannot make a page link start shared backoff") {
+    f.cache.PQ_SIZE = 0;
+    access::predict(f.p, test_pc, 703, false, true);
+    REQUIRE(f.cache.sim_stats.pf_requested == 0);
+    REQUIRE(access::buffer(f.p).empty());
+    f.cache.PQ_SIZE = 8;
+    REQUIRE(access::issue(f.p, 20));
+    REQUIRE(access::request(f.p, 20) != nullptr);
+  }
+}
+
 TEST_CASE("Only high-confidence PC deltas may cross a physical page", "[my_prefetcher]")
 {
   fixture f;
