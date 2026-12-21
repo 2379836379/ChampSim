@@ -194,6 +194,57 @@ TEST_CASE("Physical page jumps preserve stride knowledge without predicting thro
   REQUIRE(access::request(f.p, 4098) != nullptr);
 }
 
+TEST_CASE("Sparse page links follow shifted offsets only after repeated transitions", "[my_prefetcher][page_link]")
+{
+  fixture f;
+  for (auto block : {130u, 649u, 130u})
+    access::observe(f.p, test_pc, block);
+  access::predict(f.p, test_pc, 130, false, true);
+  REQUIRE(access::request(f.p, 649) == nullptr);
+  access::observe(f.p, test_pc, 649);
+  access::observe(f.p, test_pc, 131);
+  access::predict(f.p, test_pc, 131, false, true);
+  REQUIRE(access::request(f.p, 650) != nullptr);
+  REQUIRE(access::request(f.p, 649) == nullptr);
+
+  SECTION("A different PC cannot inherit the link") {
+    access::observe(f.p, test_pc + 1, 132);
+    access::predict(f.p, test_pc + 1, 132, false, true);
+    REQUIRE(access::request(f.p, 651) == nullptr);
+  }
+  SECTION("A changed successor invalidates the old prediction immediately") {
+    access::observe(f.p, test_pc, 970);
+    access::observe(f.p, test_pc, 132);
+    access::predict(f.p, test_pc, 132, false, true);
+    REQUIRE(access::request(f.p, 651) == nullptr);
+    REQUIRE(access::request(f.p, 971) == nullptr);
+  }
+  SECTION("A shifted offset cannot spill into another page") {
+    access::observe(f.p, test_pc, 650);
+    access::observe(f.p, test_pc, 191);
+    access::predict(f.p, test_pc, 191, false, true);
+    REQUIRE(access::request(f.p, 710) == nullptr);
+  }
+}
+
+TEST_CASE("A repeated dense stream continues into its learned physical page in either direction", "[my_prefetcher][page_link]")
+{
+  fixture f;
+  const auto direction = GENERATE(1, -1);
+  const auto edge = direction > 0 ? 127 : 64;
+  const auto next = direction > 0 ? 640 : 703;
+  for (int pass = 0; pass < 3; ++pass) {
+    for (int i = 10; i >= 0; --i)
+      access::observe(f.p, test_pc, static_cast<uint64_t>(edge - i * direction));
+    if (pass != 2)
+      access::observe(f.p, test_pc, static_cast<uint64_t>(next));
+  }
+  access::predict(f.p, test_pc, static_cast<uint64_t>(edge), false, true);
+  REQUIRE(access::request(f.p, static_cast<uint64_t>(next)) != nullptr);
+  REQUIRE(access::request(f.p, static_cast<uint64_t>(next + direction)) != nullptr);
+  REQUIRE(access::request(f.p, static_cast<uint64_t>(edge + direction)) == nullptr);
+}
+
 TEST_CASE("Only high-confidence PC deltas may cross a physical page", "[my_prefetcher]")
 {
   fixture f;

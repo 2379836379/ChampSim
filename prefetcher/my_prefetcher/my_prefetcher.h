@@ -22,7 +22,7 @@ class my_prefetcher : public champsim::modules::prefetcher
   static constexpr std::size_t WAYS = 4;
   static constexpr uint64_t REGION_BYTES = 4096;
   static constexpr int64_t REQUEST_LIFETIME = 8192;
-  enum source : std::size_t { PC_DELTA, PAGE_DELTA, STRIDE, NEXT_LINE, SOURCE_COUNT };
+  enum source : std::size_t { PC_DELTA, PAGE_DELTA, STRIDE, NEXT_LINE, PAGE_LINK, SOURCE_COUNT };
 
   struct tag_entry {
     bool valid = false;
@@ -48,11 +48,19 @@ class my_prefetcher : public champsim::modules::prefetcher
   struct stream_entry : tag_entry {
     bool seen = false;
     bool matching = false;
+    bool single_line = true;
     uint64_t block = 0;
     time_point time{};
     int64_t stride = 0;
     unsigned confidence = 0;
     int64_t interval = 0;
+  };
+  struct page_link : tag_entry {
+    uint64_t pc = 0;
+    uint64_t next_page = 0;
+    int64_t offset_delta = 0;
+    unsigned confidence = 0;
+    bool single_line = false;
   };
   struct request_entry : tag_entry {
     time_point demand_time{};
@@ -98,6 +106,7 @@ class my_prefetcher : public champsim::modules::prefetcher
   table<delta_entry, 128> pc_deltas{};
   table<delta_entry, 128> page_deltas{};
   table<stream_entry, 128> streams{};
+  table<page_link, 2048> page_links{};
   table<request_entry, 256> requests{};
   std::vector<line_entry> lines{};
   std::deque<buffered_request> buffer{};
@@ -149,6 +158,8 @@ class my_prefetcher : public champsim::modules::prefetcher
   }
 
   static uint64_t region(uint64_t block);
+  static uint64_t link_key(uint64_t pc, uint64_t block) { return (pc * 0x9e3779b97f4a7c15ULL) ^ region(block); }
+  void record_link(const stream_entry& stream, uint64_t block, time_point now);
   request_entry* pending(uint64_t block, time_point now);
   line_entry* resident(uint64_t block);
   void remember(uint64_t block, uint64_t pc, time_point now);

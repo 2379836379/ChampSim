@@ -62,6 +62,23 @@ void my_prefetcher::remember(uint64_t block, uint64_t pc, time_point now)
   append(touch(page_history, region(block), now), block, now, true);
 }
 
+void my_prefetcher::record_link(const stream_entry& stream, uint64_t block, time_point now)
+{
+  const auto pc = stream.key;
+  auto& link = touch(page_links, link_key(pc, stream.block), now);
+  const auto page_lines = REGION_BYTES / BLOCK_SIZE;
+  const auto delta = static_cast<int64_t>(block % page_lines) - static_cast<int64_t>(stream.block % page_lines);
+  // A sub-line shift between traversals can move just one endpoint to a new line.
+  const auto tolerance = stream.single_line ? 1 : 0;
+  const bool repeat = link.pc == pc && link.next_page == region(block) && link.single_line == stream.single_line &&
+                      delta >= link.offset_delta - tolerance && delta <= link.offset_delta + tolerance;
+  link.confidence = repeat ? std::min(link.confidence + 1, 7u) : 1;
+  link.pc = pc;
+  link.next_page = region(block);
+  link.offset_delta = delta;
+  link.single_line = stream.single_line;
+}
+
 bool my_prefetcher::update_stream(uint64_t block, uint64_t pc, time_point now)
 {
   if (pc == 0)
@@ -70,6 +87,10 @@ bool my_prefetcher::update_stream(uint64_t block, uint64_t pc, time_point now)
   if (stream.seen && stream.block == block)
     return false; // Ignore repeated byte/word loads within one line.
   if (stream.seen) {
+    const bool changed_page = region(block) != region(stream.block);
+    if (changed_page)
+      record_link(stream, block, now);
+    stream.single_line = changed_page;
     const auto step = static_cast<int64_t>(block) - static_cast<int64_t>(stream.block);
     stream.matching = step == stream.stride;
     const auto interval = std::clamp<int64_t>((now - stream.time) / intern_->clock_period, 1, 1024);
@@ -270,7 +291,7 @@ void my_prefetcher::drain(time_point now)
 
 void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool use_deltas, bool use_stream, bool hit_trigger)
 {
-  std::array<candidate, 2 * DELTA_COUNT + MAX_STRIDE_LOOKAHEAD + 1> candidates{};
+  std::array<candidate, 2 * DELTA_COUNT + MAX_STRIDE_LOOKAHEAD + 2> candidates{};
   std::size_t count = 0;
   const auto pressure = intern_->get_mshr_occupancy_ratio();
   auto add = [&](int64_t delta, double confidence, source predictor, bool cross_page) {
@@ -311,13 +332,35 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
       collect(find(page_deltas, region(block)), PAGE_DELTA);
   }
   if (use_stream) {
-    if (auto* stream = pc == 0 ? nullptr : find(streams, pc); stream != nullptr && stream->matching && stream->confidence >= 2) {
+    auto* stream = pc == 0 ? nullptr : find(streams, pc);
+    auto* link = stream == nullptr ? nullptr : find(page_links, link_key(pc, block));
+    const bool confirmed = link != nullptr && link->pc == pc && link->confidence >= 2;
+    const auto page_lines = static_cast<int64_t>(REGION_BYTES / BLOCK_SIZE);
+    const auto offset = static_cast<int64_t>(block) % page_lines;
+    auto add_link = [&](int64_t next_offset) {
+      if (next_offset < 0 || next_offset >= page_lines)
+        return;
+      const auto target = static_cast<int64_t>(link->next_page) * page_lines + next_offset;
+      add(target - static_cast<int64_t>(block), link->confidence >= 3 ? 0.96 : 0.82, PAGE_LINK, true);
+    };
+    if (confirmed && link->single_line && stream->single_line)
+      add_link(offset + link->offset_delta);
+    if (stream != nullptr && stream->matching && stream->confidence >= 2) {
       const auto lead = (latency_cycles + std::max<int64_t>(stream->interval, 1) - 1) / std::max<int64_t>(stream->interval, 1);
       auto depth = std::clamp<int64_t>(lead + 2, 2, stream->confidence >= 4 ? 8 : 4);
       if (stream->confidence >= 6 && stride_lookahead > 8)
         depth = std::max(depth, static_cast<int64_t>(stride_lookahead));
-      for (int64_t i = 1; i <= depth; ++i)
-        add(stream->stride * i, stream->confidence >= 4 ? 0.97 : 0.85, STRIDE, false);
+      // Continue a dense stream only if its observed transition wraps this
+      // stride exactly. The recorded successor may be physically nonadjacent.
+      const auto wrap = stream->stride > 0 ? page_lines : -page_lines;
+      const bool continue_stream = confirmed && !link->single_line && stream->confidence >= 4 && link->offset_delta == stream->stride - wrap;
+      for (int64_t i = 1; i <= depth; ++i) {
+        const auto delta = stream->stride * i;
+        if (offset + delta >= 0 && offset + delta < page_lines)
+          add(delta, stream->confidence >= 4 ? 0.97 : 0.85, STRIDE, false);
+        else if (continue_stream)
+          add_link(offset + delta - wrap);
+      }
     }
     add(1, 0.6, NEXT_LINE, false);
   }
@@ -449,7 +492,7 @@ uint32_t my_prefetcher::prefetcher_cache_fill(champsim::address addr, long set, 
 
 void my_prefetcher::prefetcher_final_stats()
 {
-  constexpr std::array<const char*, SOURCE_COUNT> names{"pc_delta", "page_delta", "stride", "next_line"};
+  constexpr std::array<const char*, SOURCE_COUNT> names{"pc_delta", "page_delta", "stride", "next_line", "page_link"};
   for (std::size_t i = 0; i < SOURCE_COUNT; ++i)
     fmt::print("Hyperion-T2 {} L1: {} L2: {} accuracy: {:.3f}\n", names[i], feedback[i].issued_l1, feedback[i].issued_l2, feedback[i].accuracy);
   fmt::print("Hyperion-T2 latency: {} empty_training: {} expired_buffer: {} stride_lookahead: {} lookahead_increases: {} lookahead_decreases: {}\n",
