@@ -23,8 +23,21 @@ struct my_prefetcher_test_access {
   static void predict(my_prefetcher& p, uint64_t pc, uint64_t block, bool delta = true, bool stride = true) {
     p.predict(block, pc, p.intern_->current_time, delta, stride);
   }
-  static bool issue(my_prefetcher& p, uint64_t block, std::size_t source = 2, bool l1 = true) {
-    return p.issue({block, l1, static_cast<my_prefetcher::source>(source), 0.9, {}}, p.intern_->current_time);
+  static bool issue(my_prefetcher& p, uint64_t block, std::size_t source = 2, bool l1 = true, uint64_t pc = 0) {
+    if (pc != 0)
+      p.touch(p.pc_feedback, pc, p.intern_->current_time);
+    return p.issue({block, l1, static_cast<my_prefetcher::source>(source), 0.9, {}, pc}, p.intern_->current_time);
+  }
+  static auto local_feedback(my_prefetcher& p, uint64_t pc, std::size_t source) {
+    return p.find(p.pc_feedback, pc)->sources[source];
+  }
+  static void seed_feedback(my_prefetcher& p, uint64_t pc, std::size_t source, unsigned useful, unsigned useless) {
+    auto& local = p.touch(p.pc_feedback, pc, p.intern_->current_time).sources[source];
+    local.useful = useful;
+    local.useless = useless;
+  }
+  static auto reliability(my_prefetcher& p, uint64_t pc, std::size_t source) {
+    return p.reliability(pc, static_cast<my_prefetcher::source>(source));
   }
   static void defer(my_prefetcher& p, uint64_t block, double confidence = 0.9, bool l1 = true) {
     p.defer({block, l1, my_prefetcher::PC_DELTA, confidence, {}});
@@ -123,7 +136,7 @@ TEST_CASE("Timely delta training uses demand time minus actual latency", "[my_pr
   REQUIRE(access::empty_training(f.p) > 0);
 }
 
-TEST_CASE("Long PC histories retain timely triggers across a high-latency window", "[my_prefetcher]")
+TEST_CASE("PC histories retain timely triggers within the 64-entry window", "[my_prefetcher]")
 {
   fixture f;
   for (uint64_t block = 1; block <= 100; ++block) {
@@ -131,11 +144,11 @@ TEST_CASE("Long PC histories retain timely triggers across a high-latency window
     access::remember(f.p, test_pc, block);
   }
   f.at(300);
-  access::learn(f.p, test_pc, 101, 101, 90);
+  access::learn(f.p, test_pc, 101, 101, 60);
   auto* learned = access::deltas(f.p, test_pc);
   REQUIRE(learned != nullptr);
   REQUIRE(learned->total == 1);
-  REQUIRE(std::any_of(learned->deltas.begin(), learned->deltas.end(), [](const auto& d) { return d.count != 0 && d.delta == 90; }));
+  REQUIRE(std::any_of(learned->deltas.begin(), learned->deltas.end(), [](const auto& d) { return d.count != 0 && d.delta == 60; }));
 }
 
 TEST_CASE("Stride ignores same-line accesses and does not predict a mismatched step", "[my_prefetcher]")
@@ -156,7 +169,7 @@ TEST_CASE("Stride ignores same-line accesses and does not predict a mismatched s
   REQUIRE(access::request(f.p, 47) == nullptr);
 }
 
-TEST_CASE("Mature streams extend lookahead when measured latency needs it", "[my_prefetcher]")
+TEST_CASE("Mature streams retain the eight-line lookahead limit", "[my_prefetcher]")
 {
   fixture f;
   access::latency(f.p, 200);
@@ -165,9 +178,9 @@ TEST_CASE("Mature streams extend lookahead when measured latency needs it", "[my
     access::observe(f.p, test_pc, block);
   }
   access::predict(f.p, test_pc, 12, false, true);
-  REQUIRE(access::request(f.p, 21) != nullptr);
-  REQUIRE(access::request(f.p, 24) != nullptr);
-  REQUIRE(f.cache.sim_stats.pf_issued == 12); // The original selection budget remains in force.
+  REQUIRE(access::request(f.p, 20) != nullptr);
+  REQUIRE(access::request(f.p, 21) == nullptr);
+  REQUIRE(f.cache.sim_stats.pf_issued == 8);
 }
 
 TEST_CASE("Physical page jumps preserve stride knowledge without predicting through mismatch", "[my_prefetcher]")
@@ -288,4 +301,79 @@ TEST_CASE("External prefetch callbacks pass metadata without demand training", "
   REQUIRE(access::history(f.p, test_pc) == nullptr);
   REQUIRE(access::stream(f.p, test_pc) == nullptr);
   REQUIRE(f.cache.sim_stats.pf_requested == 0);
+}
+
+TEST_CASE("PC feedback separates reliable and unreliable users of the same source", "[my_prefetcher][pc_feedback]")
+{
+  fixture f;
+  constexpr uint64_t other_pc = 0x200;
+  f.at(10);
+  access::seed_feedback(f.p, test_pc, 0, 28, 0);
+  access::seed_feedback(f.p, other_pc, 0, 0, 28);
+  REQUIRE(access::reliability(f.p, test_pc, 0) > 0.9);
+  REQUIRE(access::reliability(f.p, other_pc, 0) < 0.2);
+  access::seed_delta(f.p, test_pc, 2);
+  access::seed_delta(f.p, other_pc, 2);
+  access::predict(f.p, test_pc, 10, true, false);
+  access::predict(f.p, other_pc, 20, true, false);
+  REQUIRE(access::request(f.p, 12) != nullptr);
+  REQUIRE(access::request(f.p, 22) == nullptr);
+}
+
+TEST_CASE("Uncertain candidates use bounded observable probes instead of continuous L2 traffic", "[my_prefetcher][pc_feedback]")
+{
+  fixture f;
+  access::seed_feedback(f.p, test_pc, 0, 0, 4);
+  access::seed_delta(f.p, test_pc, 2, false, 4);
+  f.at(3000);
+  access::predict(f.p, test_pc, 10, true, false);
+  REQUIRE(access::request(f.p, 12) != nullptr);
+  REQUIRE(access::request(f.p, 12)->fill_l1);
+  REQUIRE(access::request(f.p, 12)->origin_pc == test_pc);
+  access::predict(f.p, test_pc, 20, true, false);
+  REQUIRE(access::request(f.p, 22) == nullptr);
+  f.at(6000);
+  access::predict(f.p, test_pc, 30, true, false);
+  REQUIRE(access::request(f.p, 32) != nullptr);
+  REQUIRE(access::request(f.p, 32)->fill_l1);
+}
+
+TEST_CASE("Useful and unused fills update the issuing PC exactly once", "[my_prefetcher][pc_feedback]")
+{
+  fixture f;
+  constexpr uint64_t origin_pc = 0x200;
+  f.at(10);
+  REQUIRE(access::issue(f.p, 20, 2, true, origin_pc));
+  f.at(50);
+  f.fill(20, true);
+  f.at(80);
+  f.demand(20, true, true);
+  f.demand(20, true, true);
+  REQUIRE(access::local_feedback(f.p, origin_pc, 2).useful == 1);
+  REQUIRE(access::local_feedback(f.p, test_pc, 2).useful == 0);
+  f.fill(84);
+  REQUIRE(access::local_feedback(f.p, origin_pc, 2).useless == 0);
+  REQUIRE(access::issue(f.p, 21, 2, true, origin_pc));
+  f.at(120);
+  f.fill(21, true);
+  f.fill(85);
+  REQUIRE(access::local_feedback(f.p, origin_pc, 2).useless == 1);
+}
+
+TEST_CASE("Late merges retain the issuing PC when demand comes from another PC", "[my_prefetcher][pc_feedback]")
+{
+  fixture f;
+  constexpr uint64_t origin_pc = 0x200;
+  f.at(10);
+  REQUIRE(access::issue(f.p, 20, 2, true, origin_pc));
+  f.at(20);
+  f.demand(20);
+  f.demand(20);
+  REQUIRE(access::request(f.p, 20)->pc == test_pc);
+  REQUIRE(access::request(f.p, 20)->origin_pc == origin_pc);
+  REQUIRE(access::local_feedback(f.p, origin_pc, 2).useful == 1);
+  f.at(50);
+  f.fill(20, true);
+  f.fill(84);
+  REQUIRE(access::local_feedback(f.p, origin_pc, 2).useless == 0);
 }

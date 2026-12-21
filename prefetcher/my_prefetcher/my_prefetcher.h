@@ -56,6 +56,7 @@ class my_prefetcher : public champsim::modules::prefetcher
   struct request_entry : tag_entry {
     time_point demand_time{};
     uint64_t pc = 0;
+    uint64_t origin_pc = 0;
     bool demand_seen = false;
     bool fill_l1 = false;
     bool own_prefetch = false;
@@ -67,6 +68,7 @@ class my_prefetcher : public champsim::modules::prefetcher
     duration latency{};
     bool unused_prefetch = false;
     source predictor = PC_DELTA;
+    uint64_t origin_pc = 0;
   };
   struct buffered_request {
     uint64_t block = 0;
@@ -74,6 +76,7 @@ class my_prefetcher : public champsim::modules::prefetcher
     source predictor = PC_DELTA;
     double confidence = 0;
     time_point expires{};
+    uint64_t origin_pc = 0;
   };
   struct candidate {
     uint64_t block = 0;
@@ -89,6 +92,14 @@ class my_prefetcher : public champsim::modules::prefetcher
     double accuracy = 0.75;
     time_point last_probe{};
   };
+  struct context_feedback {
+    unsigned useful = 0;
+    unsigned useless = 0;
+    time_point last_probe{};
+  };
+  struct feedback_entry : tag_entry {
+    std::array<context_feedback, SOURCE_COUNT> sources{};
+  };
   template <typename Entry, std::size_t Sets>
   using table = std::array<std::array<Entry, WAYS>, Sets>;
 
@@ -98,6 +109,7 @@ class my_prefetcher : public champsim::modules::prefetcher
   table<delta_entry, 128> page_deltas{};
   table<stream_entry, 128> streams{};
   table<request_entry, 256> requests{};
+  table<feedback_entry, 128> pc_feedback{};
   std::vector<line_entry> lines{};
   std::deque<buffered_request> buffer{};
   std::array<source_feedback, SOURCE_COUNT> feedback{};
@@ -108,6 +120,8 @@ class my_prefetcher : public champsim::modules::prefetcher
   uint64_t late_count = 0;
   uint64_t empty_training = 0;
   uint64_t expired_buffer = 0;
+  uint64_t filtered_candidates = 0;
+  uint64_t probe_candidates = 0;
   int64_t latency_cycles = 32;
   double accuracy = 0.75;
 
@@ -153,7 +167,8 @@ class my_prefetcher : public champsim::modules::prefetcher
   bool train(delta_entry& deltas, const history_entry& history, uint64_t block, time_point demand_time, duration latency);
   void learn(uint64_t block, uint64_t pc, time_point demand_time, duration latency);
   void update_feedback(time_point now);
-  void reward(source predictor, bool useful, bool late = false);
+  double reliability(uint64_t pc, source predictor);
+  void reward(source predictor, bool useful, bool late = false, uint64_t origin_pc = 0);
   void predict(uint64_t block, uint64_t pc, time_point now, bool use_deltas = true, bool use_stream = true);
   bool issue(buffered_request target, time_point now);
   void defer(buffered_request target);

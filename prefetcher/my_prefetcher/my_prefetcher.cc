@@ -159,8 +159,33 @@ void my_prefetcher::learn(uint64_t block, uint64_t pc, time_point demand_time, d
     train(touch(page_deltas, region(block), now), *history, block, demand_time, latency);
 }
 
-void my_prefetcher::reward(source predictor, bool useful, bool late)
+double my_prefetcher::reliability(uint64_t pc, source predictor)
 {
+  const auto prior = feedback[predictor].accuracy;
+  if (auto* entry = pc == 0 ? nullptr : find(pc_feedback, pc); entry != nullptr) {
+    const auto& local = entry->sources[predictor];
+    // Eight prior observations stabilize cold PCs; measured outcomes gradually
+    // take precedence over unrelated PCs using the same prediction source.
+    return (local.useful + 8.0 * prior) / (local.useful + local.useless + 8.0);
+  }
+  return prior;
+}
+
+void my_prefetcher::reward(source predictor, bool useful, bool late, uint64_t origin_pc)
+{
+  // Attribute to the PC that issued the prediction, not the PC consuming it.
+  // Do not resurrect contexts evicted while a request was in flight.
+  if (auto* entry = origin_pc == 0 ? nullptr : find(pc_feedback, origin_pc); entry != nullptr) {
+    auto& local = entry->sources[predictor];
+    if (local.useful + local.useless >= 32) {
+      local.useful /= 2;
+      local.useless /= 2;
+    }
+    if (useful)
+      ++local.useful;
+    else
+      ++local.useless;
+  }
   auto& state = feedback[predictor];
   if (useful) {
     ++useful_count;
@@ -209,6 +234,7 @@ bool my_prefetcher::issue(buffered_request target, time_point now)
   request.fill_l1 = target.fill_l1;
   request.own_prefetch = true;
   request.predictor = target.predictor;
+  request.origin_pc = target.origin_pc;
   if (target.fill_l1)
     ++feedback[target.predictor].issued_l1;
   else
@@ -227,6 +253,7 @@ void my_prefetcher::defer(buffered_request target)
     if (target.confidence > old->confidence) {
       old->confidence = target.confidence;
       old->predictor = target.predictor;
+      old->origin_pc = target.origin_pc;
     }
   } else {
     buffer.push_back(target);
@@ -259,6 +286,10 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
   std::array<candidate, 2 * DELTA_COUNT + 12> candidates{};
   std::size_t count = 0;
   const auto pressure = intern_->get_mshr_occupancy_ratio();
+  auto* context = pc == 0 ? nullptr : &touch(pc_feedback, pc, now);
+  std::array<double, SOURCE_COUNT> source_accuracy{};
+  for (std::size_t i = 0; i < SOURCE_COUNT; ++i)
+    source_accuracy[i] = reliability(pc, static_cast<source>(i));
   auto add = [&](int64_t delta, double confidence, source predictor, bool cross_page) {
     const auto target = static_cast<int64_t>(block) + delta;
     if (delta == 0 || target < 0 || static_cast<uint64_t>(target) > std::numeric_limits<uint64_t>::max() / BLOCK_SIZE)
@@ -267,9 +298,9 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
     if (!cross_page && region(key) != region(block))
       return;
     auto old = std::find_if(candidates.begin(), candidates.begin() + count, [key](const auto& c) { return c.block == key; });
-    const auto quality = confidence * (0.5 + 0.5 * feedback[predictor].accuracy);
+    const auto quality = confidence * (0.5 + 0.5 * source_accuracy[predictor]);
     if (old != candidates.begin() + count) {
-      const auto old_quality = old->confidence * (0.5 + 0.5 * feedback[old->predictor].accuracy);
+      const auto old_quality = old->confidence * (0.5 + 0.5 * source_accuracy[old->predictor]);
       if (quality > old_quality)
         *old = {key, confidence, predictor};
     } else if (count < candidates.size()) {
@@ -303,8 +334,8 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
     add(1, 0.6, NEXT_LINE, false);
   }
   std::sort(candidates.begin(), candidates.begin() + count, [&](const auto& a, const auto& b) {
-    const auto aq = a.confidence * (0.5 + 0.5 * feedback[a.predictor].accuracy);
-    const auto bq = b.confidence * (0.5 + 0.5 * feedback[b.predictor].accuracy);
+    const auto aq = a.confidence * (0.5 + 0.5 * source_accuracy[a.predictor]);
+    const auto bq = b.confidence * (0.5 + 0.5 * source_accuracy[b.predictor]);
     if (aq != bq)
       return aq > bq;
     const auto ad = a.block > block ? a.block - block : block - a.block;
@@ -318,17 +349,27 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
     if (resident(c.block) != nullptr || pending(c.block, now) != nullptr)
       continue;
     auto& state = feedback[c.predictor];
-    const int64_t probe_interval = state.accuracy < 0.25 ? 8192 : 2048;
-    const bool probe = (now - state.last_probe) / intern_->clock_period >= probe_interval;
-    if (state.accuracy < 0.25 && !probe)
+    const auto measured_accuracy = source_accuracy[c.predictor];
+    auto& last_probe = context == nullptr ? state.last_probe : context->sources[c.predictor].last_probe;
+    const int64_t probe_interval = measured_accuracy < 0.25 ? 8192 : 2048;
+    const bool probe_due = (now - last_probe) / intern_->clock_period >= probe_interval;
+    // Sending an unreliable source to L2 on every access hides its outcomes
+    // without reducing traffic. Use occasional observable L1 probes instead.
+    const bool needs_probe = measured_accuracy < 0.45 || (c.confidence < 0.5 && measured_accuracy < 0.65);
+    if (needs_probe && !probe_due) {
+      ++filtered_candidates;
       continue;
+    }
     if (pressure >= 0.9 && c.confidence < 0.75)
       continue;
-    const bool fill_l1 = c.confidence >= 0.5 && (state.accuracy >= 0.45 || probe);
-    if (probe && fill_l1)
-      state.last_probe = now;
+    const bool probe = needs_probe && probe_due;
+    const bool fill_l1 = probe || (c.confidence >= 0.5 && measured_accuracy >= 0.45);
+    if (probe) {
+      last_probe = now;
+      ++probe_candidates;
+    }
     ++selected;
-    buffered_request request{c.block, fill_l1, c.predictor, c.confidence, {}};
+    buffered_request request{c.block, fill_l1, c.predictor, c.confidence, {}, pc};
     // Do not duplicate a buffered address; preserve its original deadline.
     auto buffered = std::find_if(buffer.begin(), buffer.end(), [&](const auto& b) { return b.block == c.block; });
     if (buffered != buffer.end())
@@ -364,7 +405,7 @@ uint32_t my_prefetcher::prefetcher_cache_operate(champsim::address addr, champsi
     if (potential_miss) {
       if (line != nullptr) {
         line->unused_prefetch = false;
-        reward(line->predictor, true);
+        reward(line->predictor, true, false, line->origin_pc);
         learn(block, pc, now, line->latency);
       }
     }
@@ -376,7 +417,7 @@ uint32_t my_prefetcher::prefetcher_cache_operate(champsim::address addr, champsi
       potential_miss = false;
     } else {
       if (request != nullptr && request->own_prefetch && request->fill_l1)
-        reward(request->predictor, true, true);
+        reward(request->predictor, true, true, request->origin_pc);
       if (request != nullptr && !request->fill_l1) {
         request->valid = false;
         request = nullptr;
@@ -407,10 +448,12 @@ uint32_t my_prefetcher::prefetcher_cache_fill(champsim::address addr, long set, 
   bool demand_seen = false;
   source predictor = PC_DELTA;
   bool own_prefetch = false;
+  uint64_t origin_pc = 0;
   if (auto* request = pending(block, now); request != nullptr) {
     latency = now - request->last_used;
     demand_seen = request->demand_seen;
     predictor = request->predictor;
+    origin_pc = request->origin_pc;
     own_prefetch = request->own_prefetch && request->fill_l1;
     if (demand_seen)
       learn(block, request->pc, request->demand_time, latency);
@@ -420,10 +463,10 @@ uint32_t my_prefetcher::prefetcher_cache_fill(champsim::address addr, long set, 
     return metadata_in;
   auto& line = lines.at(static_cast<std::size_t>(set) * intern_->NUM_WAY + static_cast<std::size_t>(way));
   if (line.valid && line.unused_prefetch)
-    reward(line.predictor, false);
+    reward(line.predictor, false, false, line.origin_pc);
   // Only our tracked L1 requests supply source-attributed feedback. Unknown
   // prefetch fills can still supply histories on the useful_prefetch callback.
-  line = {true, block, latency, prefetch != 0 && !demand_seen && own_prefetch, predictor};
+  line = {true, block, latency, prefetch != 0 && !demand_seen && own_prefetch, predictor, origin_pc};
   return metadata_in;
 }
 
@@ -431,6 +474,7 @@ void my_prefetcher::prefetcher_final_stats()
 {
   constexpr std::array<const char*, SOURCE_COUNT> names{"pc_delta", "page_delta", "stride", "next_line"};
   for (std::size_t i = 0; i < SOURCE_COUNT; ++i)
-    fmt::print("Hyperion+ {} L1: {} L2: {} accuracy: {:.3f}\n", names[i], feedback[i].issued_l1, feedback[i].issued_l2, feedback[i].accuracy);
-  fmt::print("Hyperion+ latency: {} empty_training: {} expired_buffer: {}\n", latency_cycles, empty_training, expired_buffer);
+    fmt::print("Hyperion-PC {} L1: {} L2: {} accuracy: {:.3f}\n", names[i], feedback[i].issued_l1, feedback[i].issued_l2, feedback[i].accuracy);
+  fmt::print("Hyperion-PC latency: {} empty_training: {} expired_buffer: {} filtered_candidates: {} probe_candidates: {}\n", latency_cycles,
+             empty_training, expired_buffer, filtered_candidates, probe_candidates);
 }
