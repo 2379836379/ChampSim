@@ -261,9 +261,23 @@ void my_prefetcher::update_feedback(time_point now)
   feedback_time = now;
 }
 
-bool my_prefetcher::requires_probe(double confidence, double measured_accuracy)
+bool my_prefetcher::needs_l1_probe(double confidence, double measured_accuracy)
 {
   return measured_accuracy < 0.45 || (confidence < 0.5 && measured_accuracy < 0.65);
+}
+
+std::size_t my_prefetcher::fallback_budget(double pressure)
+{
+  return pressure < 0.5 ? 4 : (pressure < 0.75 ? 2 : 0);
+}
+
+bool my_prefetcher::probe_ready(const buffered_request& target, time_point now)
+{
+  if (!target.probe)
+    return false;
+  const auto measured_accuracy = reliability(target.origin_pc, target.predictor);
+  const int64_t interval = measured_accuracy < 0.25 ? 8192 : 2048;
+  return (now - probe_time(target.origin_pc, target.predictor)) / intern_->clock_period >= interval;
 }
 
 auto my_prefetcher::probe_time(uint64_t pc, source predictor) -> time_point&
@@ -280,7 +294,7 @@ bool my_prefetcher::viable(const buffered_request& target)
     if (stream == nullptr || !stream->matching || stream->confidence < 2 || stream->stride != target.stride)
       return false;
   }
-  return target.probe || !requires_probe(target.confidence, reliability(target.origin_pc, target.predictor));
+  return true; // Low L1 usefulness alone does not establish that an L2 prefetch is useless.
 }
 
 double my_prefetcher::priority(const buffered_request& target)
@@ -301,13 +315,12 @@ bool my_prefetcher::issue(buffered_request target, time_point now)
     ++withdrawn_candidates;
     return true; // Retire stale work rather than retrying it indefinitely.
   }
-  if (target.probe) {
-    const auto measured_accuracy = reliability(target.origin_pc, target.predictor);
-    const int64_t interval = measured_accuracy < 0.25 ? 8192 : 2048;
-    if ((now - probe_time(target.origin_pc, target.predictor)) / intern_->clock_period < interval) {
-      ++withdrawn_candidates;
-      return true;
-    }
+  target.probe = probe_ready(target, now);
+  const bool fallback = !target.probe && needs_l1_probe(target.confidence, reliability(target.origin_pc, target.predictor));
+  if (fallback) {
+    if (fallback_budget(intern_->get_mshr_occupancy_ratio()) == 0)
+      return false; // Leave scarce resources for demand traffic and stronger candidates.
+    target.fill_l1 = false;
   }
   if (now < retry_time)
     return false; // Respect backoff on demand callbacks as well as cycle retries.
@@ -324,6 +337,8 @@ bool my_prefetcher::issue(buffered_request target, time_point now)
     probe_time(target.origin_pc, target.predictor) = now;
     ++issued_probes;
   }
+  if (fallback)
+    ++fallback_issued;
   if (target.fill_l1)
     ++feedback[target.predictor].issued_l1;
   else
@@ -372,9 +387,13 @@ void my_prefetcher::drain(time_point now)
     return;
   rank_buffer(); // Feedback may have changed since the candidate was queued.
   for (unsigned issued = 0; !buffer.empty() && issued < 2; ++issued) {
-    if (!issue(buffer.front(), now))
+    const auto budget = fallback_budget(intern_->get_mshr_occupancy_ratio());
+    auto next = std::find_if(buffer.begin(), buffer.end(), [&](const auto& b) {
+      return budget != 0 || probe_ready(b, now) || !needs_l1_probe(b.confidence, reliability(b.origin_pc, b.predictor));
+    });
+    if (next == buffer.end() || !issue(*next, now))
       break;
-    buffer.pop_front();
+    buffer.erase(next); // A pressure-blocked fallback must not hold up a stronger request.
   }
 }
 
@@ -442,6 +461,7 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
   });
   const std::size_t budget = pressure >= 0.9 ? 4 : (pressure >= 0.75 ? 6 : 12);
   std::size_t selected = 0;
+  std::size_t fallback_selected = 0;
   for (std::size_t i = 0; i < count && selected < budget; ++i) {
     const auto& c = candidates[i];
     if (resident(c.block) != nullptr || pending(c.block, now) != nullptr)
@@ -449,22 +469,25 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
     const auto measured_accuracy = source_accuracy[c.predictor];
     const int64_t probe_interval = measured_accuracy < 0.25 ? 8192 : 2048;
     const bool probe_due = (now - probe_time(pc, c.predictor)) / intern_->clock_period >= probe_interval;
-    // Sending an unreliable source to L2 on every access hides its outcomes
-    // without reducing traffic. Use occasional observable L1 probes instead.
-    const bool needs_probe = requires_probe(c.confidence, measured_accuracy);
+    // L1 feedback controls placement. Keep bounded L2 coverage between probes
+    // instead of disabling a PC for thousands of cycles after a few bad outcomes.
+    const bool needs_probe = needs_l1_probe(c.confidence, measured_accuracy);
     const bool queued_probe = needs_probe && std::any_of(buffer.begin(), buffer.end(), [&](const auto& b) {
       return b.probe && b.origin_pc == pc && b.predictor == c.predictor;
     });
-    if (needs_probe && (!probe_due || queued_probe)) {
+    const bool probe = needs_probe && probe_due && !queued_probe;
+    const bool fallback = needs_probe && !probe;
+    if (fallback && fallback_selected >= fallback_budget(pressure)) {
       ++filtered_candidates;
       continue;
     }
     if (pressure >= 0.9 && c.confidence < 0.75)
       continue;
-    const bool probe = needs_probe && probe_due;
     const bool fill_l1 = probe || (c.confidence >= 0.5 && measured_accuracy >= 0.45);
     if (probe)
       ++probe_candidates;
+    if (fallback)
+      ++fallback_selected;
     ++selected;
     buffered_request request{c.block, fill_l1, c.predictor, c.confidence, {}, pc, probe};
     if (c.predictor == STRIDE)
@@ -573,8 +596,9 @@ void my_prefetcher::prefetcher_final_stats()
 {
   constexpr std::array<const char*, SOURCE_COUNT> names{"pc_delta", "page_delta", "stride", "next_line"};
   for (std::size_t i = 0; i < SOURCE_COUNT; ++i)
-    fmt::print("Hyperion-PC3 {} L1: {} L2: {} accuracy: {:.3f}\n", names[i], feedback[i].issued_l1, feedback[i].issued_l2, feedback[i].accuracy);
-  fmt::print("Hyperion-PC3 latency: {} empty_training: {} expired_buffer: {} filtered_candidates: {} probe_candidates: {} delta_promotions: {} "
-             "withdrawn_candidates: {} issued_probes: {}\n",
-             latency_cycles, empty_training, expired_buffer, filtered_candidates, probe_candidates, delta_promotions, withdrawn_candidates, issued_probes);
+    fmt::print("Hyperion-IPC1 {} L1: {} L2: {} accuracy: {:.3f}\n", names[i], feedback[i].issued_l1, feedback[i].issued_l2, feedback[i].accuracy);
+  fmt::print("Hyperion-IPC1 latency: {} empty_training: {} expired_buffer: {} filtered_candidates: {} probe_candidates: {} delta_promotions: {} "
+             "withdrawn_candidates: {} issued_probes: {} fallback_issued: {}\n",
+             latency_cycles, empty_training, expired_buffer, filtered_candidates, probe_candidates, delta_promotions, withdrawn_candidates, issued_probes,
+             fallback_issued);
 }

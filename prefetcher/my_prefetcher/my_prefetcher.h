@@ -128,6 +128,7 @@ class my_prefetcher : public champsim::modules::prefetcher
   uint64_t delta_promotions = 0;
   uint64_t withdrawn_candidates = 0;
   uint64_t issued_probes = 0;
+  uint64_t fallback_issued = 0;
   int64_t latency_cycles = 32;
   double accuracy = 0.75;
 
@@ -174,7 +175,9 @@ class my_prefetcher : public champsim::modules::prefetcher
   void learn(uint64_t block, uint64_t pc, time_point demand_time, duration latency);
   void update_feedback(time_point now);
   double reliability(uint64_t pc, source predictor);
-  static bool requires_probe(double confidence, double measured_accuracy);
+  static bool needs_l1_probe(double confidence, double measured_accuracy);
+  static std::size_t fallback_budget(double pressure);
+  bool probe_ready(const buffered_request& target, time_point now);
   time_point& probe_time(uint64_t pc, source predictor);
   bool viable(const buffered_request& target);
   double priority(const buffered_request& target);
