@@ -78,6 +78,8 @@ class my_prefetcher : public champsim::modules::prefetcher
     double confidence = 0;
     time_point expires{};
     uint64_t origin_pc = 0;
+    bool probe = false;
+    int64_t stride = 0;
   };
   struct candidate {
     uint64_t block = 0;
@@ -124,6 +126,8 @@ class my_prefetcher : public champsim::modules::prefetcher
   uint64_t filtered_candidates = 0;
   uint64_t probe_candidates = 0;
   uint64_t delta_promotions = 0;
+  uint64_t withdrawn_candidates = 0;
+  uint64_t issued_probes = 0;
   int64_t latency_cycles = 32;
   double accuracy = 0.75;
 
@@ -170,6 +174,11 @@ class my_prefetcher : public champsim::modules::prefetcher
   void learn(uint64_t block, uint64_t pc, time_point demand_time, duration latency);
   void update_feedback(time_point now);
   double reliability(uint64_t pc, source predictor);
+  static bool requires_probe(double confidence, double measured_accuracy);
+  time_point& probe_time(uint64_t pc, source predictor);
+  bool viable(const buffered_request& target);
+  double priority(const buffered_request& target);
+  void rank_buffer();
   void reward(source predictor, bool useful, bool late = false, uint64_t origin_pc = 0);
   void predict(uint64_t block, uint64_t pc, time_point now, bool use_deltas = true, bool use_stream = true);
   bool issue(buffered_request target, time_point now);

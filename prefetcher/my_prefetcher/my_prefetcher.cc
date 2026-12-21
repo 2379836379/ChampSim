@@ -261,10 +261,54 @@ void my_prefetcher::update_feedback(time_point now)
   feedback_time = now;
 }
 
+bool my_prefetcher::requires_probe(double confidence, double measured_accuracy)
+{
+  return measured_accuracy < 0.45 || (confidence < 0.5 && measured_accuracy < 0.65);
+}
+
+auto my_prefetcher::probe_time(uint64_t pc, source predictor) -> time_point&
+{
+  if (auto* entry = pc == 0 ? nullptr : find(pc_feedback, pc); entry != nullptr)
+    return entry->sources[predictor].last_probe;
+  return feedback[predictor].last_probe;
+}
+
+bool my_prefetcher::viable(const buffered_request& target)
+{
+  if (target.stride != 0) {
+    auto* stream = find(streams, target.origin_pc);
+    if (stream == nullptr || !stream->matching || stream->confidence < 2 || stream->stride != target.stride)
+      return false;
+  }
+  return target.probe || !requires_probe(target.confidence, reliability(target.origin_pc, target.predictor));
+}
+
+double my_prefetcher::priority(const buffered_request& target)
+{
+  return target.confidence * (0.5 + 0.5 * reliability(target.origin_pc, target.predictor));
+}
+
+void my_prefetcher::rank_buffer()
+{
+  std::stable_sort(buffer.begin(), buffer.end(), [&](const auto& a, const auto& b) { return priority(a) > priority(b); });
+}
+
 bool my_prefetcher::issue(buffered_request target, time_point now)
 {
   if (resident(target.block) != nullptr || pending(target.block, now) != nullptr)
     return true;
+  if (!viable(target)) {
+    ++withdrawn_candidates;
+    return true; // Retire stale work rather than retrying it indefinitely.
+  }
+  if (target.probe) {
+    const auto measured_accuracy = reliability(target.origin_pc, target.predictor);
+    const int64_t interval = measured_accuracy < 0.25 ? 8192 : 2048;
+    if ((now - probe_time(target.origin_pc, target.predictor)) / intern_->clock_period < interval) {
+      ++withdrawn_candidates;
+      return true;
+    }
+  }
   if (now < retry_time)
     return false; // Respect backoff on demand callbacks as well as cycle retries.
   if (!prefetch_line(champsim::address{champsim::block_number{target.block}}, target.fill_l1, 0)) {
@@ -276,6 +320,10 @@ bool my_prefetcher::issue(buffered_request target, time_point now)
   request.own_prefetch = true;
   request.predictor = target.predictor;
   request.origin_pc = target.origin_pc;
+  if (target.probe) {
+    probe_time(target.origin_pc, target.predictor) = now;
+    ++issued_probes;
+  }
   if (target.fill_l1)
     ++feedback[target.predictor].issued_l1;
   else
@@ -290,16 +338,17 @@ void my_prefetcher::defer(buffered_request target)
     target.expires = now + intern_->clock_period * std::clamp<int64_t>(2 * latency_cycles, 64, 512);
   auto old = std::find_if(buffer.begin(), buffer.end(), [target](const auto& b) { return b.block == target.block; });
   if (old != buffer.end()) {
-    old->fill_l1 = old->fill_l1 || target.fill_l1;
-    if (target.confidence > old->confidence) {
-      old->confidence = target.confidence;
-      old->predictor = target.predictor;
-      old->origin_pc = target.origin_pc;
+    const auto old_priority = priority(*old);
+    const auto new_priority = priority(target);
+    if (!viable(*old) || new_priority > old_priority || (new_priority == old_priority && target.fill_l1 && !old->fill_l1)) {
+      const auto expires = old->expires;
+      *old = target; // Keep the winning prediction's source, fill policy and probe status together.
+      old->expires = expires;
     }
   } else {
     buffer.push_back(target);
   }
-  std::stable_sort(buffer.begin(), buffer.end(), [](const auto& a, const auto& b) { return a.confidence > b.confidence; });
+  rank_buffer();
   if (buffer.size() > 32)
     buffer.pop_back();
 }
@@ -311,10 +360,17 @@ void my_prefetcher::drain(time_point now)
       ++expired_buffer;
       return true;
     }
+    if (resident(b.block) != nullptr || pending(b.block, now) != nullptr)
+      return true;
+    if (!viable(b)) {
+      ++withdrawn_candidates;
+      return true;
+    }
     return false;
   }), buffer.end());
   if (now < retry_time)
     return;
+  rank_buffer(); // Feedback may have changed since the candidate was queued.
   for (unsigned issued = 0; !buffer.empty() && issued < 2; ++issued) {
     if (!issue(buffer.front(), now))
       break;
@@ -327,7 +383,8 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
   std::array<candidate, 2 * DELTA_COUNT + 12> candidates{};
   std::size_t count = 0;
   const auto pressure = intern_->get_mshr_occupancy_ratio();
-  auto* context = pc == 0 ? nullptr : &touch(pc_feedback, pc, now);
+  if (pc != 0)
+    touch(pc_feedback, pc, now);
   std::array<double, SOURCE_COUNT> source_accuracy{};
   for (std::size_t i = 0; i < SOURCE_COUNT; ++i)
     source_accuracy[i] = reliability(pc, static_cast<source>(i));
@@ -389,15 +446,16 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
     const auto& c = candidates[i];
     if (resident(c.block) != nullptr || pending(c.block, now) != nullptr)
       continue;
-    auto& state = feedback[c.predictor];
     const auto measured_accuracy = source_accuracy[c.predictor];
-    auto& last_probe = context == nullptr ? state.last_probe : context->sources[c.predictor].last_probe;
     const int64_t probe_interval = measured_accuracy < 0.25 ? 8192 : 2048;
-    const bool probe_due = (now - last_probe) / intern_->clock_period >= probe_interval;
+    const bool probe_due = (now - probe_time(pc, c.predictor)) / intern_->clock_period >= probe_interval;
     // Sending an unreliable source to L2 on every access hides its outcomes
     // without reducing traffic. Use occasional observable L1 probes instead.
-    const bool needs_probe = measured_accuracy < 0.45 || (c.confidence < 0.5 && measured_accuracy < 0.65);
-    if (needs_probe && !probe_due) {
+    const bool needs_probe = requires_probe(c.confidence, measured_accuracy);
+    const bool queued_probe = needs_probe && std::any_of(buffer.begin(), buffer.end(), [&](const auto& b) {
+      return b.probe && b.origin_pc == pc && b.predictor == c.predictor;
+    });
+    if (needs_probe && (!probe_due || queued_probe)) {
       ++filtered_candidates;
       continue;
     }
@@ -405,15 +463,15 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
       continue;
     const bool probe = needs_probe && probe_due;
     const bool fill_l1 = probe || (c.confidence >= 0.5 && measured_accuracy >= 0.45);
-    if (probe) {
-      last_probe = now;
+    if (probe)
       ++probe_candidates;
-    }
     ++selected;
-    buffered_request request{c.block, fill_l1, c.predictor, c.confidence, {}, pc};
-    // Do not duplicate a buffered address; preserve its original deadline.
-    auto buffered = std::find_if(buffer.begin(), buffer.end(), [&](const auto& b) { return b.block == c.block; });
-    if (buffered != buffer.end())
+    buffered_request request{c.block, fill_l1, c.predictor, c.confidence, {}, pc, probe};
+    if (c.predictor == STRIDE)
+      if (auto* stream = find(streams, pc); stream != nullptr)
+        request.stride = stream->stride;
+    // When work is queued, compare new and old candidates in the same ranking.
+    if (!buffer.empty())
       defer(request);
     else if (!issue(request, now))
       defer(request);
@@ -515,7 +573,8 @@ void my_prefetcher::prefetcher_final_stats()
 {
   constexpr std::array<const char*, SOURCE_COUNT> names{"pc_delta", "page_delta", "stride", "next_line"};
   for (std::size_t i = 0; i < SOURCE_COUNT; ++i)
-    fmt::print("Hyperion-PC2 {} L1: {} L2: {} accuracy: {:.3f}\n", names[i], feedback[i].issued_l1, feedback[i].issued_l2, feedback[i].accuracy);
-  fmt::print("Hyperion-PC2 latency: {} empty_training: {} expired_buffer: {} filtered_candidates: {} probe_candidates: {} delta_promotions: {}\n",
-             latency_cycles, empty_training, expired_buffer, filtered_candidates, probe_candidates, delta_promotions);
+    fmt::print("Hyperion-PC3 {} L1: {} L2: {} accuracy: {:.3f}\n", names[i], feedback[i].issued_l1, feedback[i].issued_l2, feedback[i].accuracy);
+  fmt::print("Hyperion-PC3 latency: {} empty_training: {} expired_buffer: {} filtered_candidates: {} probe_candidates: {} delta_promotions: {} "
+             "withdrawn_candidates: {} issued_probes: {}\n",
+             latency_cycles, empty_training, expired_buffer, filtered_candidates, probe_candidates, delta_promotions, withdrawn_candidates, issued_probes);
 }

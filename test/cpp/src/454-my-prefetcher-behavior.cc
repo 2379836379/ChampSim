@@ -39,9 +39,12 @@ struct my_prefetcher_test_access {
   static auto reliability(my_prefetcher& p, uint64_t pc, std::size_t source) {
     return p.reliability(pc, static_cast<my_prefetcher::source>(source));
   }
-  static void defer(my_prefetcher& p, uint64_t block, double confidence = 0.9, bool l1 = true) {
-    p.defer({block, l1, my_prefetcher::PC_DELTA, confidence, {}});
+  static void defer(my_prefetcher& p, uint64_t block, double confidence = 0.9, bool l1 = true, uint64_t pc = 0,
+                    std::size_t source = 0, bool probe = false, int64_t stride = 0) {
+    p.defer({block, l1, static_cast<my_prefetcher::source>(source), confidence, {}, pc, probe, stride});
   }
+  static auto issued_probes(my_prefetcher& p) { return p.issued_probes; }
+  static auto withdrawn(my_prefetcher& p) { return p.withdrawn_candidates; }
   static void latency(my_prefetcher& p, int64_t cycles) { p.latency_cycles = cycles; }
   static void seed_delta(my_prefetcher& p, uint64_t key, int64_t delta, bool page = false, unsigned count = 10) {
     auto& table = page ? p.page_deltas : p.pc_deltas;
@@ -490,4 +493,111 @@ TEST_CASE("Cold delta tables learn immediately without waiting for probation", "
   REQUIRE(bank.deltas[0].delta == 7);
   REQUIRE(bank.deltas[0].count == 1);
   REQUIRE(std::all_of(bank.probation.begin(), bank.probation.end(), [](const auto& d) { return d.count == 0; }));
+}
+
+TEST_CASE("Retry scheduling recomputes quality from current PC feedback", "[my_prefetcher][retry_quality]")
+{
+  fixture f;
+  constexpr uint64_t other_pc = 0x200;
+  f.at(10);
+  access::defer(f.p, 20, 0.95, true, test_pc);
+  access::defer(f.p, 21, 0.8, true, other_pc);
+  REQUIRE(access::buffer(f.p).front().block == 20);
+  access::seed_feedback(f.p, test_pc, 0, 0, 4);
+  access::seed_feedback(f.p, other_pc, 0, 28, 0);
+  f.cache.PQ_SIZE = 1;
+  f.at(20);
+  f.p.prefetcher_cycle_operate();
+  REQUIRE(access::request(f.p, 21) != nullptr);
+  REQUIRE(access::request(f.p, 20) == nullptr);
+  REQUIRE(access::buffer(f.p).size() == 1);
+}
+
+TEST_CASE("Buffered predictions are withdrawn when their PC becomes unreliable", "[my_prefetcher][retry_quality]")
+{
+  fixture f;
+  f.at(10);
+  access::defer(f.p, 20, 0.9, true, test_pc);
+  access::seed_feedback(f.p, test_pc, 0, 0, 28);
+  f.p.prefetcher_cycle_operate();
+  REQUIRE(access::buffer(f.p).empty());
+  REQUIRE(f.cache.sim_stats.pf_requested == 0);
+  REQUIRE(access::withdrawn(f.p) == 1);
+}
+
+TEST_CASE("A stride mismatch invalidates queued predictions from the old stream", "[my_prefetcher][retry_quality]")
+{
+  fixture f;
+  for (uint64_t block = 10; block <= 24; block += 2) {
+    f.at(static_cast<int64_t>(block));
+    access::observe(f.p, test_pc, block);
+  }
+  access::defer(f.p, 26, 0.97, true, test_pc, 2, false, 2);
+  access::observe(f.p, test_pc, 45);
+  f.p.prefetcher_cycle_operate();
+  REQUIRE(access::buffer(f.p).empty());
+  REQUIRE(access::request(f.p, 26) == nullptr);
+  REQUIRE(access::withdrawn(f.p) == 1);
+}
+
+TEST_CASE("A rejected probe reserves only one queue entry and cools down after acceptance", "[my_prefetcher][retry_quality]")
+{
+  fixture f;
+  access::seed_feedback(f.p, test_pc, 0, 0, 4);
+  access::seed_delta(f.p, test_pc, 2, false, 4);
+  f.at(3000);
+  f.cache.PQ_SIZE = 0;
+  access::predict(f.p, test_pc, 10, true, false);
+  REQUIRE(access::buffer(f.p).size() == 1);
+  REQUIRE(access::buffer(f.p).front().probe);
+  REQUIRE(access::issued_probes(f.p) == 0);
+  REQUIRE(access::local_feedback(f.p, test_pc, 0).last_probe == champsim::chrono::clock::time_point{});
+  f.at(3001);
+  access::predict(f.p, test_pc, 20, true, false);
+  REQUIRE(access::buffer(f.p).size() == 1);
+  f.at(3010);
+  f.cache.PQ_SIZE = 16;
+  f.p.prefetcher_cycle_operate();
+  REQUIRE(access::request(f.p, 12) != nullptr);
+  REQUIRE(access::issued_probes(f.p) == 1);
+  REQUIRE(access::local_feedback(f.p, test_pc, 0).last_probe == f.cache.current_time);
+  REQUIRE(access::buffer(f.p).empty());
+}
+
+TEST_CASE("An expired unsent probe does not delay the next observation opportunity", "[my_prefetcher][retry_quality]")
+{
+  fixture f;
+  access::seed_feedback(f.p, test_pc, 0, 0, 4);
+  access::seed_delta(f.p, test_pc, 2, false, 4);
+  f.at(3000);
+  f.cache.PQ_SIZE = 0;
+  access::predict(f.p, test_pc, 10, true, false);
+  f.at(4000);
+  f.p.prefetcher_cycle_operate();
+  REQUIRE(access::buffer(f.p).empty());
+  REQUIRE(access::issued_probes(f.p) == 0);
+  f.cache.PQ_SIZE = 16;
+  access::predict(f.p, test_pc, 20, true, false);
+  REQUIRE(access::request(f.p, 22) != nullptr);
+  REQUIRE(access::request(f.p, 22)->fill_l1);
+  REQUIRE(access::issued_probes(f.p) == 1);
+}
+
+TEST_CASE("Buffered duplicates retain the better prediction's attribution and original deadline", "[my_prefetcher][retry_quality]")
+{
+  fixture f;
+  constexpr uint64_t other_pc = 0x200;
+  access::seed_feedback(f.p, test_pc, 0, 0, 4);
+  access::seed_feedback(f.p, other_pc, 0, 28, 0);
+  f.at(10);
+  access::defer(f.p, 20, 0.95, false, test_pc);
+  const auto expires = access::buffer(f.p).front().expires;
+  f.at(20);
+  access::defer(f.p, 20, 0.8, true, other_pc);
+  REQUIRE(access::buffer(f.p).size() == 1);
+  const auto& winner = access::buffer(f.p).front();
+  REQUIRE(winner.origin_pc == other_pc);
+  REQUIRE(winner.confidence == 0.8);
+  REQUIRE(winner.fill_l1);
+  REQUIRE(winner.expires == expires);
 }
