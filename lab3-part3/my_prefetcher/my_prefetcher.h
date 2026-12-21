@@ -16,7 +16,7 @@ class my_prefetcher : public champsim::modules::prefetcher
   friend struct my_prefetcher_test_access;
   using time_point = champsim::chrono::clock::time_point;
   using duration = champsim::chrono::clock::duration;
-  static constexpr std::size_t HISTORY_SIZE = 128;
+  static constexpr std::size_t HISTORY_SIZE = 64;
   static constexpr std::size_t DELTA_COUNT = 16;
   static constexpr std::size_t WAYS = 4;
   static constexpr uint64_t REGION_BYTES = 4096;

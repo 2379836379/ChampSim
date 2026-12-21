@@ -1,0 +1,7 @@
+{
+  "description": "Source preserved before restoring the archived online 81.37 version on 2026-12-21. Existing experiment reports and local score 124.918602 refer to the pre-rollback version.",
+  "source_sha256": {
+    "my_prefetcher.h": "e2e0d3d2dcbac5a3f800e60c9a36911cfdae769681d5f769608c077643202115",
+    "my_prefetcher.cc": "15f296fdcb881f5ad58eade984c88501f7dcd962bcb935b082b3cc79447665c2"
+  }
+}

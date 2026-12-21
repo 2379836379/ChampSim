@@ -256,7 +256,7 @@ void my_prefetcher::drain(time_point now)
 
 void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool use_deltas, bool use_stream)
 {
-  std::array<candidate, 2 * DELTA_COUNT + 20> candidates{};
+  std::array<candidate, 2 * DELTA_COUNT + 12> candidates{};
   std::size_t count = 0;
   const auto pressure = intern_->get_mshr_occupancy_ratio();
   auto add = [&](int64_t delta, double confidence, source predictor, bool cross_page) {
@@ -296,10 +296,7 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
   if (use_stream) {
     if (auto* stream = pc == 0 ? nullptr : find(streams, pc); stream != nullptr && stream->matching && stream->confidence >= 2) {
       const auto lead = (latency_cycles + std::max<int64_t>(stream->interval, 1) - 1) / std::max<int64_t>(stream->interval, 1);
-      // Retain the measured-latency lookahead after enough matching transitions.
-      // Predictions still stop at physical page boundaries and share the old budget.
-      const auto limit = stream->confidence >= 6 ? 16 : (stream->confidence >= 4 ? 8 : 4);
-      const auto depth = std::clamp<int64_t>(lead + 2, 2, limit);
+      const auto depth = std::clamp<int64_t>(lead + 2, 2, stream->confidence >= 4 ? 8 : 4);
       for (int64_t i = 1; i <= depth; ++i)
         add(stream->stride * i, stream->confidence >= 4 ? 0.97 : 0.85, STRIDE, false);
     }
@@ -434,6 +431,6 @@ void my_prefetcher::prefetcher_final_stats()
 {
   constexpr std::array<const char*, SOURCE_COUNT> names{"pc_delta", "page_delta", "stride", "next_line"};
   for (std::size_t i = 0; i < SOURCE_COUNT; ++i)
-    fmt::print("Hyperion-R {} L1: {} L2: {} accuracy: {:.3f}\n", names[i], feedback[i].issued_l1, feedback[i].issued_l2, feedback[i].accuracy);
-  fmt::print("Hyperion-R latency: {} empty_training: {} expired_buffer: {}\n", latency_cycles, empty_training, expired_buffer);
+    fmt::print("Hyperion+ {} L1: {} L2: {} accuracy: {:.3f}\n", names[i], feedback[i].issued_l1, feedback[i].issued_l2, feedback[i].accuracy);
+  fmt::print("Hyperion+ latency: {} empty_training: {} expired_buffer: {}\n", latency_cycles, empty_training, expired_buffer);
 }
