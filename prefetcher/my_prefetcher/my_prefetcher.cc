@@ -118,6 +118,7 @@ bool my_prefetcher::train(delta_entry& entry, const history_entry& history, uint
 {
   const auto cutoff = demand_time - latency;
   std::array<int64_t, DELTA_COUNT> trained{};
+  std::array<unsigned, DELTA_COUNT> crossings{};
   std::size_t count = 0;
   // Longer histories preserve timely triggers; only the nearest sixteen distinct
   // timely deltas participate, so one fill cannot churn an entire delta table.
@@ -128,6 +129,7 @@ bool my_prefetcher::train(delta_entry& entry, const history_entry& history, uint
     const auto delta = static_cast<int64_t>(block) - static_cast<int64_t>(trigger.block);
     if (delta == 0 || delta < -4096 || delta > 4095 || std::find(trained.begin(), trained.begin() + count, delta) != trained.begin() + count)
       continue;
+    crossings[count] = region(trigger.block) != region(block) ? 1u : 0u;
     trained[count++] = delta;
   }
   if (count == 0) {
@@ -136,8 +138,10 @@ bool my_prefetcher::train(delta_entry& entry, const history_entry& history, uint
   }
   if (entry.total >= 31) {
     entry.total /= 2;
-    for (auto& delta : entry.deltas)
+    for (auto& delta : entry.deltas) {
       delta.count /= 2;
+      delta.crossings /= 2;
+    }
   }
   ++entry.total;
   std::array<bool, DELTA_COUNT> protected_slot{};
@@ -147,6 +151,7 @@ bool my_prefetcher::train(delta_entry& entry, const history_entry& history, uint
     for (std::size_t j = 0; j < entry.deltas.size(); ++j)
       if (entry.deltas[j].count != 0 && entry.deltas[j].delta == trained[i]) {
         ++entry.deltas[j].count;
+        entry.deltas[j].crossings += crossings[i];
         protected_slot[j] = true;
         matched[i] = true;
         break;
@@ -159,7 +164,7 @@ bool my_prefetcher::train(delta_entry& entry, const history_entry& history, uint
       if (!protected_slot[j] && (victim == DELTA_COUNT || entry.deltas[j].count < entry.deltas[victim].count))
         victim = j;
     if (victim != DELTA_COUNT) {
-      entry.deltas[victim] = {trained[i], 1};
+      entry.deltas[victim] = {trained[i], 1, crossings[i]};
       protected_slot[victim] = true;
     }
   }
@@ -323,8 +328,12 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
       const auto confidence = static_cast<double>(delta.count) / entry->total;
       // Ordinary hits provide extra lead time, but were not part of delta
       // training. Extend only strong PC patterns within the current page.
-      if (delta.count >= 2 && confidence >= (hit_trigger ? 0.75 : 0.25))
-        add(delta.delta, confidence, predictor, !hit_trigger && predictor == PC_DELTA && confidence >= 0.9);
+      if (delta.count >= 2 && confidence >= (hit_trigger ? 0.75 : 0.25)) {
+        // A frequent in-page delta says nothing about physical page adjacency.
+        // Learned page links can still reach nonadjacent successors independently.
+        const bool cross_page = !hit_trigger && predictor == PC_DELTA && confidence >= 0.9 && delta.crossings >= 2;
+        add(delta.delta, confidence, predictor, cross_page);
+      }
     }
   };
   if (use_deltas) {

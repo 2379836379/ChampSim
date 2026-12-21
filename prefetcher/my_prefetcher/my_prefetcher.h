@@ -40,6 +40,7 @@ class my_prefetcher : public champsim::modules::prefetcher
   struct delta_item {
     int64_t delta = 0;
     unsigned count = 0;
+    unsigned crossings = 0;
   };
   struct delta_entry : tag_entry {
     std::array<delta_item, DELTA_COUNT> deltas{};

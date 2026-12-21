@@ -37,11 +37,11 @@ struct my_prefetcher_test_access {
     p.defer({block, l1, my_prefetcher::PC_DELTA, confidence, {}});
   }
   static void latency(my_prefetcher& p, int64_t cycles) { p.latency_cycles = cycles; }
-  static void seed_delta(my_prefetcher& p, uint64_t key, int64_t delta, bool page = false, unsigned count = 10) {
+  static void seed_delta(my_prefetcher& p, uint64_t key, int64_t delta, bool page = false, unsigned count = 10, unsigned crossings = 0) {
     auto& table = page ? p.page_deltas : p.pc_deltas;
     auto& entry = p.touch(table, key, p.intern_->current_time);
     entry.total = 10;
-    entry.deltas[0] = {delta, count};
+    entry.deltas[0] = {delta, count, crossings};
   }
 };
 
@@ -281,16 +281,48 @@ TEST_CASE("A forward stream into a lower physical page prefers the first lines a
   }
 }
 
+TEST_CASE("An in-page PC delta needs repeated crossing evidence before leaving the page", "[my_prefetcher][page_link]")
+{
+  fixture f;
+  const auto direction = GENERATE(1, -1);
+  const uint64_t edge = direction > 0 ? 63 : 64;
+  const uint64_t target = direction > 0 ? 65 : 62;
+  const uint64_t local = direction > 0 ? 22 : 18;
+  f.at(1);
+  access::remember(f.p, test_pc, 20);
+  for (int64_t i = 0; i < 8; ++i) {
+    f.at(20 + i);
+    access::learn(f.p, test_pc, local, 10 + i, 5);
+  }
+  access::predict(f.p, test_pc, 20, true, false);
+  REQUIRE(access::request(f.p, local) != nullptr);
+  access::predict(f.p, test_pc, edge, true, false);
+  REQUIRE(access::request(f.p, target) == nullptr);
+
+  f.at(30);
+  access::remember(f.p, test_pc, edge);
+  f.at(50);
+  access::learn(f.p, test_pc, target, 40, 5);
+  access::predict(f.p, test_pc, edge, true, false);
+  REQUIRE(access::request(f.p, target) == nullptr);
+  f.at(60);
+  access::remember(f.p, test_pc, edge);
+  f.at(80);
+  access::learn(f.p, test_pc, target, 70, 5);
+  access::predict(f.p, test_pc, edge, true, false);
+  REQUIRE(access::request(f.p, target) != nullptr);
+}
+
 TEST_CASE("Only high-confidence PC deltas may cross a physical page", "[my_prefetcher]")
 {
   fixture f;
   f.at(10);
-  access::seed_delta(f.p, test_pc, 2);
-  access::seed_delta(f.p, 0, 3, true);
+  access::seed_delta(f.p, test_pc, 2, false, 10, 2);
+  access::seed_delta(f.p, 0, 3, true, 10, 2);
   access::predict(f.p, test_pc, 63, true, false);
   REQUIRE(access::request(f.p, 65) != nullptr);
   REQUIRE(access::request(f.p, 66) == nullptr);
-  access::seed_delta(f.p, test_pc, 4, false, 8);
+  access::seed_delta(f.p, test_pc, 4, false, 8, 2);
   access::predict(f.p, test_pc, 63, true, false);
   REQUIRE(access::request(f.p, 67) == nullptr);
 }
@@ -338,6 +370,7 @@ TEST_CASE("Extra hit-triggered deltas require mature strong same-page evidence",
     REQUIRE(access::request(f.p, 28) == nullptr);
   }
   SECTION("Physical page boundary") {
+    access::seed_delta(f.p, test_pc, 8, false, 10, 2);
     f.demand(60, true);
     REQUIRE(access::request(f.p, 68) == nullptr);
   }
