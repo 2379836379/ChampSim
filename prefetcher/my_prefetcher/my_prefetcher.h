@@ -42,6 +42,7 @@ class my_prefetcher : public champsim::modules::prefetcher
   };
   struct delta_entry : tag_entry {
     std::array<delta_item, DELTA_COUNT> deltas{};
+    std::array<delta_item, DELTA_COUNT> probation{};
     unsigned total = 0;
   };
   struct stream_entry : tag_entry {
@@ -122,6 +123,7 @@ class my_prefetcher : public champsim::modules::prefetcher
   uint64_t expired_buffer = 0;
   uint64_t filtered_candidates = 0;
   uint64_t probe_candidates = 0;
+  uint64_t delta_promotions = 0;
   int64_t latency_cycles = 32;
   double accuracy = 0.75;
 

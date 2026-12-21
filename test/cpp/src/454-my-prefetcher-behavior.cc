@@ -49,6 +49,22 @@ struct my_prefetcher_test_access {
     entry.total = 10;
     entry.deltas[0] = {delta, count};
   }
+  static auto& delta_bank(my_prefetcher& p, uint64_t key, bool page = false) {
+    return p.touch(page ? p.page_deltas : p.pc_deltas, key, p.intern_->current_time);
+  }
+  static void seed_delta_bank(my_prefetcher& p, uint64_t key, unsigned count, unsigned total, bool page = false) {
+    auto& entry = delta_bank(p, key, page);
+    entry.total = total;
+    for (std::size_t i = 0; i < entry.deltas.size(); ++i)
+      entry.deltas[i] = {static_cast<int64_t>(i + 1), count};
+  }
+  static bool train_batch(my_prefetcher& p, uint64_t key, const std::vector<int64_t>& deltas, bool page = false) {
+    my_prefetcher::history_entry history;
+    const auto now = p.intern_->current_time;
+    for (auto delta : deltas)
+      p.append(history, static_cast<uint64_t>(8192 - delta), now - p.intern_->clock_period * 2, false);
+    return p.train(delta_bank(p, key, page), history, 8192, now, p.intern_->clock_period);
+  }
 };
 
 namespace
@@ -376,4 +392,102 @@ TEST_CASE("Late merges retain the issuing PC when demand comes from another PC",
   f.fill(20, true);
   f.fill(84);
   REQUIRE(access::local_feedback(f.p, origin_pc, 2).useless == 0);
+}
+
+TEST_CASE("A batch of new deltas cannot flush established PC or page patterns", "[my_prefetcher][delta_admission]")
+{
+  fixture f;
+  const bool page = GENERATE(false, true);
+  f.at(100);
+  access::seed_delta_bank(f.p, test_pc, 10, 10, page);
+  std::vector<int64_t> noise;
+  for (int64_t delta = 101; delta <= 116; ++delta)
+    noise.push_back(delta);
+  REQUIRE(access::train_batch(f.p, test_pc, noise, page));
+  const auto& bank = access::delta_bank(f.p, test_pc, page);
+  REQUIRE(bank.total == 11);
+  for (std::size_t i = 0; i < bank.deltas.size(); ++i) {
+    REQUIRE(bank.deltas[i].delta == static_cast<int64_t>(i + 1));
+    REQUIRE(bank.deltas[i].count == 10);
+  }
+  REQUIRE(std::all_of(bank.probation.begin(), bank.probation.end(), [](const auto& d) { return d.count == 1; }));
+}
+
+TEST_CASE("Repeated evidence admits a new delta without inflating its frequency", "[my_prefetcher][delta_admission]")
+{
+  fixture f;
+  f.at(100);
+  access::seed_delta_bank(f.p, test_pc, 3, 10);
+  for (unsigned repeat = 1; repeat <= 4; ++repeat) {
+    REQUIRE(access::train_batch(f.p, test_pc, {100}));
+    const auto& bank = access::delta_bank(f.p, test_pc);
+    auto promoted = std::find_if(bank.deltas.begin(), bank.deltas.end(), [](const auto& d) { return d.delta == 100 && d.count != 0; });
+    if (repeat <= 3) {
+      REQUIRE(promoted == bank.deltas.end());
+    } else {
+      REQUIRE(promoted != bank.deltas.end());
+      REQUIRE(promoted->count == repeat);
+      REQUIRE(std::any_of(bank.probation.begin(), bank.probation.end(), [](const auto& d) { return d.delta == 1 && d.count == 3; }));
+    }
+  }
+}
+
+TEST_CASE("Delta admission eventually follows a complete change of access pattern", "[my_prefetcher][delta_admission]")
+{
+  fixture f;
+  f.at(100);
+  access::seed_delta_bank(f.p, test_pc, 30, 30);
+  std::vector<int64_t> pattern;
+  for (int64_t delta = 101; delta <= 116; ++delta)
+    pattern.push_back(delta);
+  for (unsigned repeat = 0; repeat < 32; ++repeat)
+    REQUIRE(access::train_batch(f.p, test_pc, pattern));
+  const auto& bank = access::delta_bank(f.p, test_pc);
+  REQUIRE(std::all_of(bank.deltas.begin(), bank.deltas.end(), [&](const auto& d) {
+    return d.delta >= 101 && d.delta <= 116 && d.count > 0 && d.count <= bank.total;
+  }));
+}
+
+TEST_CASE("Current matches survive admission and repeated history lines count once", "[my_prefetcher][delta_admission]")
+{
+  fixture f;
+  f.at(100);
+  access::seed_delta_bank(f.p, test_pc, 3, 10);
+  for (unsigned repeat = 0; repeat < 3; ++repeat)
+    REQUIRE(access::train_batch(f.p, test_pc, {100}));
+  REQUIRE(access::train_batch(f.p, test_pc, {1, 100, 100}));
+  const auto& bank = access::delta_bank(f.p, test_pc);
+  REQUIRE(bank.deltas[0].delta == 1);
+  REQUIRE(bank.deltas[0].count == 4);
+  auto promoted = std::find_if(bank.deltas.begin(), bank.deltas.end(), [](const auto& d) { return d.delta == 100; });
+  REQUIRE(promoted != bank.deltas.end());
+  REQUIRE(promoted->count == 4);
+}
+
+TEST_CASE("Both delta banks decay together and missing evidence changes neither", "[my_prefetcher][delta_admission]")
+{
+  fixture f;
+  f.at(100);
+  access::seed_delta_bank(f.p, test_pc, 20, 30);
+  REQUIRE(access::train_batch(f.p, test_pc, {100}));
+  auto& bank = access::delta_bank(f.p, test_pc);
+  REQUIRE(bank.total == 31);
+  REQUIRE_FALSE(access::train_batch(f.p, test_pc, {}));
+  REQUIRE(bank.total == 31);
+  REQUIRE(bank.probation[0].count == 1);
+  REQUIRE(access::train_batch(f.p, test_pc, {101}));
+  REQUIRE(bank.total == 16);
+  REQUIRE(bank.deltas[0].count == 10);
+  REQUIRE(std::none_of(bank.probation.begin(), bank.probation.end(), [](const auto& d) { return d.delta == 100 && d.count != 0; }));
+}
+
+TEST_CASE("Cold delta tables learn immediately without waiting for probation", "[my_prefetcher][delta_admission]")
+{
+  fixture f;
+  f.at(100);
+  REQUIRE(access::train_batch(f.p, test_pc, {7}));
+  const auto& bank = access::delta_bank(f.p, test_pc);
+  REQUIRE(bank.deltas[0].delta == 7);
+  REQUIRE(bank.deltas[0].count == 1);
+  REQUIRE(std::all_of(bank.probation.begin(), bank.probation.end(), [](const auto& d) { return d.count == 0; }));
 }

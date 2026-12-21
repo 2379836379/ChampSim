@@ -98,8 +98,8 @@ bool my_prefetcher::train(delta_entry& entry, const history_entry& history, uint
   const auto cutoff = demand_time - latency;
   std::array<int64_t, DELTA_COUNT> trained{};
   std::size_t count = 0;
-  // Longer histories preserve timely triggers; only the nearest sixteen distinct
-  // timely deltas participate, so one fill cannot churn an entire delta table.
+  // Longer histories preserve timely triggers. Train each of the nearest
+  // sixteen distinct timely deltas at most once per observation.
   for (std::size_t i = history.size; i > 0 && count < trained.size(); --i) {
     const auto& trigger = history.history[i - 1];
     if (trigger.time > cutoff)
@@ -117,12 +117,16 @@ bool my_prefetcher::train(delta_entry& entry, const history_entry& history, uint
     entry.total /= 2;
     for (auto& delta : entry.deltas)
       delta.count /= 2;
+    for (auto& delta : entry.probation)
+      delta.count /= 2;
   }
   ++entry.total;
   std::array<bool, DELTA_COUNT> protected_slot{};
+  std::array<bool, DELTA_COUNT> protected_probation{};
   std::array<bool, DELTA_COUNT> matched{};
-  // Update existing matches first, protecting them from replacements in this batch.
-  for (std::size_t i = 0; i < count; ++i)
+  // Account for all matches before admitting anything. A late match in this
+  // batch must not lose its accumulated evidence to an earlier new delta.
+  for (std::size_t i = 0; i < count; ++i) {
     for (std::size_t j = 0; j < entry.deltas.size(); ++j)
       if (entry.deltas[j].count != 0 && entry.deltas[j].delta == trained[i]) {
         ++entry.deltas[j].count;
@@ -130,16 +134,53 @@ bool my_prefetcher::train(delta_entry& entry, const history_entry& history, uint
         matched[i] = true;
         break;
       }
+    if (!matched[i])
+      for (std::size_t j = 0; j < entry.probation.size(); ++j)
+        if (entry.probation[j].count != 0 && entry.probation[j].delta == trained[i]) {
+          ++entry.probation[j].count;
+          protected_probation[j] = true;
+          matched[i] = true;
+          break;
+        }
+  }
+
+  // Only repeated, currently observed challengers may displace a resident.
+  // Both banks age on the same clock, making their frequency counts comparable.
+  for (std::size_t n = 0; n < DELTA_COUNT; ++n) {
+    std::size_t challenger = DELTA_COUNT;
+    std::size_t victim = DELTA_COUNT;
+    for (std::size_t j = 0; j < DELTA_COUNT; ++j) {
+      if (protected_probation[j] && entry.probation[j].count >= 2 &&
+          (challenger == DELTA_COUNT || entry.probation[j].count > entry.probation[challenger].count))
+        challenger = j;
+      if (!protected_slot[j] && (victim == DELTA_COUNT || entry.deltas[j].count < entry.deltas[victim].count))
+        victim = j;
+    }
+    if (challenger == DELTA_COUNT || victim == DELTA_COUNT || entry.probation[challenger].count <= entry.deltas[victim].count)
+      break;
+    // Keep the displaced resident's evidence in probation so it can recover.
+    std::swap(entry.deltas[victim], entry.probation[challenger]);
+    protected_slot[victim] = true;
+    protected_probation[challenger] = false;
+    ++delta_promotions;
+  }
+
   for (std::size_t i = 0; i < count; ++i) {
     if (matched[i])
       continue;
-    std::size_t victim = DELTA_COUNT;
+    auto empty = std::find_if(entry.deltas.begin(), entry.deltas.end(), [](const auto& delta) { return delta.count == 0; });
+    if (empty != entry.deltas.end()) {
+      *empty = {trained[i], 1};
+      continue;
+    }
+    // A one-off delta may occupy a free slot but cannot evict a live resident.
+    std::size_t waiting = DELTA_COUNT;
     for (std::size_t j = 0; j < DELTA_COUNT; ++j)
-      if (!protected_slot[j] && (victim == DELTA_COUNT || entry.deltas[j].count < entry.deltas[victim].count))
-        victim = j;
-    if (victim != DELTA_COUNT) {
-      entry.deltas[victim] = {trained[i], 1};
-      protected_slot[victim] = true;
+      if (!protected_probation[j] && (waiting == DELTA_COUNT || entry.probation[j].count < entry.probation[waiting].count))
+        waiting = j;
+    if (waiting != DELTA_COUNT) {
+      entry.probation[waiting] = {trained[i], 1};
+      protected_probation[waiting] = true;
     }
   }
   return true;
@@ -474,7 +515,7 @@ void my_prefetcher::prefetcher_final_stats()
 {
   constexpr std::array<const char*, SOURCE_COUNT> names{"pc_delta", "page_delta", "stride", "next_line"};
   for (std::size_t i = 0; i < SOURCE_COUNT; ++i)
-    fmt::print("Hyperion-PC {} L1: {} L2: {} accuracy: {:.3f}\n", names[i], feedback[i].issued_l1, feedback[i].issued_l2, feedback[i].accuracy);
-  fmt::print("Hyperion-PC latency: {} empty_training: {} expired_buffer: {} filtered_candidates: {} probe_candidates: {}\n", latency_cycles,
-             empty_training, expired_buffer, filtered_candidates, probe_candidates);
+    fmt::print("Hyperion-PC2 {} L1: {} L2: {} accuracy: {:.3f}\n", names[i], feedback[i].issued_l1, feedback[i].issued_l2, feedback[i].accuracy);
+  fmt::print("Hyperion-PC2 latency: {} empty_training: {} expired_buffer: {} filtered_candidates: {} probe_candidates: {} delta_promotions: {}\n",
+             latency_cycles, empty_training, expired_buffer, filtered_candidates, probe_candidates, delta_promotions);
 }
