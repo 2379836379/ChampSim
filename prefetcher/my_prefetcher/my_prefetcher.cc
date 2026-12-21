@@ -268,7 +268,7 @@ void my_prefetcher::drain(time_point now)
   }
 }
 
-void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool use_deltas, bool use_stream)
+void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool use_deltas, bool use_stream, bool hit_trigger)
 {
   std::array<candidate, 2 * DELTA_COUNT + MAX_STRIDE_LOOKAHEAD + 1> candidates{};
   std::size_t count = 0;
@@ -298,14 +298,17 @@ void my_prefetcher::predict(uint64_t block, uint64_t pc, time_point now, bool us
       return;
     for (const auto& delta : entry->deltas) {
       const auto confidence = static_cast<double>(delta.count) / entry->total;
-      if (delta.count >= 2 && confidence >= 0.25)
-        add(delta.delta, confidence, predictor, predictor == PC_DELTA && confidence >= 0.9);
+      // Ordinary hits provide extra lead time, but were not part of delta
+      // training. Extend only strong PC patterns within the current page.
+      if (delta.count >= 2 && confidence >= (hit_trigger ? 0.75 : 0.25))
+        add(delta.delta, confidence, predictor, !hit_trigger && predictor == PC_DELTA && confidence >= 0.9);
     }
   };
   if (use_deltas) {
     if (pc != 0)
       collect(find(pc_deltas, pc), PC_DELTA);
-    collect(find(page_deltas, region(block)), PAGE_DELTA);
+    if (!hit_trigger)
+      collect(find(page_deltas, region(block)), PAGE_DELTA);
   }
   if (use_stream) {
     if (auto* stream = pc == 0 ? nullptr : find(streams, pc); stream != nullptr && stream->matching && stream->confidence >= 2) {
@@ -406,8 +409,9 @@ uint32_t my_prefetcher::prefetcher_cache_operate(champsim::address addr, champsi
   }
   if (potential_miss)
     remember(block, pc, now);
+  const bool hit_trigger = cache_hit != 0 && !potential_miss && new_stream_line;
   if (potential_miss || new_stream_line)
-    predict(block, pc, now, potential_miss, new_stream_line || potential_miss);
+    predict(block, pc, now, potential_miss || hit_trigger, new_stream_line || potential_miss, hit_trigger);
   if (!buffer.empty())
     drain(now);
   return metadata_in;
@@ -447,7 +451,7 @@ void my_prefetcher::prefetcher_final_stats()
 {
   constexpr std::array<const char*, SOURCE_COUNT> names{"pc_delta", "page_delta", "stride", "next_line"};
   for (std::size_t i = 0; i < SOURCE_COUNT; ++i)
-    fmt::print("Hyperion-T {} L1: {} L2: {} accuracy: {:.3f}\n", names[i], feedback[i].issued_l1, feedback[i].issued_l2, feedback[i].accuracy);
-  fmt::print("Hyperion-T latency: {} empty_training: {} expired_buffer: {} stride_lookahead: {} lookahead_increases: {} lookahead_decreases: {}\n",
+    fmt::print("Hyperion-T2 {} L1: {} L2: {} accuracy: {:.3f}\n", names[i], feedback[i].issued_l1, feedback[i].issued_l2, feedback[i].accuracy);
+  fmt::print("Hyperion-T2 latency: {} empty_training: {} expired_buffer: {} stride_lookahead: {} lookahead_increases: {} lookahead_decreases: {}\n",
              latency_cycles, empty_training, expired_buffer, stride_lookahead, lookahead_increases, lookahead_decreases);
 }

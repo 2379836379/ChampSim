@@ -208,6 +208,81 @@ TEST_CASE("Only high-confidence PC deltas may cross a physical page", "[my_prefe
   REQUIRE(access::request(f.p, 67) == nullptr);
 }
 
+TEST_CASE("Ordinary hits trigger strong PC deltas without training demand histories", "[my_prefetcher][hit_trigger]")
+{
+  fixture f;
+  f.at(10);
+  f.fill(20);
+  access::seed_delta(f.p, test_pc, 8, false, 8);
+  access::seed_delta(f.p, 0, 12, true);
+  f.demand(20, true);
+  auto* request = access::request(f.p, 28);
+  REQUIRE(request != nullptr);
+  REQUIRE(request->predictor == 0);
+  REQUIRE(request->fill_l1);
+  REQUIRE(access::request(f.p, 32) == nullptr);
+  REQUIRE(access::history(f.p, test_pc) == nullptr);
+  REQUIRE(access::deltas(f.p, test_pc)->total == 10);
+
+  // A different target proves repeated same-line hits do not merely deduplicate.
+  access::seed_delta(f.p, test_pc, 9);
+  f.at(11);
+  f.demand(20, true, false, 32);
+  REQUIRE(access::request(f.p, 29) == nullptr);
+  f.at(12);
+  f.demand(21, true);
+  REQUIRE(access::request(f.p, 30) != nullptr);
+}
+
+TEST_CASE("Extra hit-triggered deltas require mature strong same-page evidence", "[my_prefetcher][hit_trigger]")
+{
+  fixture f;
+  f.at(10);
+  access::seed_delta(f.p, test_pc, 8);
+  SECTION("Weak PC evidence") {
+    access::seed_delta(f.p, test_pc, 8, false, 7);
+    f.demand(20, true);
+    REQUIRE(access::request(f.p, 28) == nullptr);
+  }
+  SECTION("Immature PC evidence") {
+    access::deltas(f.p, test_pc)->total = 7;
+    access::deltas(f.p, test_pc)->deltas[0].count = 7;
+    f.demand(20, true);
+    REQUIRE(access::request(f.p, 28) == nullptr);
+  }
+  SECTION("Physical page boundary") {
+    f.demand(60, true);
+    REQUIRE(access::request(f.p, 68) == nullptr);
+  }
+}
+
+TEST_CASE("Merged misses do not become ordinary-hit delta triggers", "[my_prefetcher][hit_trigger]")
+{
+  fixture f;
+  f.at(10);
+  f.demand(20);
+  f.at(11);
+  f.demand(30, true);
+  access::seed_delta(f.p, test_pc, 8);
+  f.at(12);
+  f.demand(20);
+  REQUIRE(access::request(f.p, 28) == nullptr);
+  REQUIRE(access::history(f.p, test_pc)->size == 1);
+}
+
+TEST_CASE("Miss and useful-prefetch triggers retain their original delta coverage", "[my_prefetcher][hit_trigger]")
+{
+  fixture f;
+  f.at(10);
+  access::seed_delta(f.p, test_pc, 3, false, 3);
+  access::seed_delta(f.p, 0, 4, true, 3);
+  SECTION("Demand miss") { f.demand(20); }
+  SECTION("Useful prefetch hit") { f.demand(20, true, true); }
+  REQUIRE(access::request(f.p, 23) != nullptr);
+  REQUIRE(access::request(f.p, 24) != nullptr);
+  REQUIRE(access::history(f.p, test_pc)->size == 1);
+}
+
 TEST_CASE("Prefetch usefulness and latency are attributed once on first demand", "[my_prefetcher]")
 {
   fixture f;

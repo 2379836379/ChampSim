@@ -158,7 +158,7 @@ class my_prefetcher : public champsim::modules::prefetcher
   void learn(uint64_t block, uint64_t pc, time_point demand_time, duration latency);
   void update_feedback(time_point now);
   void reward(source predictor, bool useful, bool late = false);
-  void predict(uint64_t block, uint64_t pc, time_point now, bool use_deltas = true, bool use_stream = true);
+  void predict(uint64_t block, uint64_t pc, time_point now, bool use_deltas = true, bool use_stream = true, bool hit_trigger = false);
   bool issue(buffered_request target, time_point now);
   void defer(buffered_request target);
   void drain(time_point now);
