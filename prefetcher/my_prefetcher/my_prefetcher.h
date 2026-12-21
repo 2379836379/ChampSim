@@ -18,6 +18,7 @@ class my_prefetcher : public champsim::modules::prefetcher
   using duration = champsim::chrono::clock::duration;
   static constexpr std::size_t HISTORY_SIZE = 64;
   static constexpr std::size_t DELTA_COUNT = 16;
+  static constexpr std::size_t MAX_STRIDE_LOOKAHEAD = 24;
   static constexpr std::size_t WAYS = 4;
   static constexpr uint64_t REGION_BYTES = 4096;
   static constexpr int64_t REQUEST_LIFETIME = 8192;
@@ -42,7 +43,6 @@ class my_prefetcher : public champsim::modules::prefetcher
   };
   struct delta_entry : tag_entry {
     std::array<delta_item, DELTA_COUNT> deltas{};
-    std::array<delta_item, DELTA_COUNT> probation{};
     unsigned total = 0;
   };
   struct stream_entry : tag_entry {
@@ -57,7 +57,6 @@ class my_prefetcher : public champsim::modules::prefetcher
   struct request_entry : tag_entry {
     time_point demand_time{};
     uint64_t pc = 0;
-    uint64_t origin_pc = 0;
     bool demand_seen = false;
     bool fill_l1 = false;
     bool own_prefetch = false;
@@ -69,7 +68,6 @@ class my_prefetcher : public champsim::modules::prefetcher
     duration latency{};
     bool unused_prefetch = false;
     source predictor = PC_DELTA;
-    uint64_t origin_pc = 0;
   };
   struct buffered_request {
     uint64_t block = 0;
@@ -77,9 +75,6 @@ class my_prefetcher : public champsim::modules::prefetcher
     source predictor = PC_DELTA;
     double confidence = 0;
     time_point expires{};
-    uint64_t origin_pc = 0;
-    bool probe = false;
-    int64_t stride = 0;
   };
   struct candidate {
     uint64_t block = 0;
@@ -95,14 +90,6 @@ class my_prefetcher : public champsim::modules::prefetcher
     double accuracy = 0.75;
     time_point last_probe{};
   };
-  struct context_feedback {
-    unsigned useful = 0;
-    unsigned useless = 0;
-    time_point last_probe{};
-  };
-  struct feedback_entry : tag_entry {
-    std::array<context_feedback, SOURCE_COUNT> sources{};
-  };
   template <typename Entry, std::size_t Sets>
   using table = std::array<std::array<Entry, WAYS>, Sets>;
 
@@ -112,7 +99,6 @@ class my_prefetcher : public champsim::modules::prefetcher
   table<delta_entry, 128> page_deltas{};
   table<stream_entry, 128> streams{};
   table<request_entry, 256> requests{};
-  table<feedback_entry, 128> pc_feedback{};
   std::vector<line_entry> lines{};
   std::deque<buffered_request> buffer{};
   std::array<source_feedback, SOURCE_COUNT> feedback{};
@@ -123,12 +109,9 @@ class my_prefetcher : public champsim::modules::prefetcher
   uint64_t late_count = 0;
   uint64_t empty_training = 0;
   uint64_t expired_buffer = 0;
-  uint64_t filtered_candidates = 0;
-  uint64_t probe_candidates = 0;
-  uint64_t delta_promotions = 0;
-  uint64_t withdrawn_candidates = 0;
-  uint64_t issued_probes = 0;
-  uint64_t fallback_issued = 0;
+  unsigned stride_lookahead = 8;
+  uint64_t lookahead_increases = 0;
+  uint64_t lookahead_decreases = 0;
   int64_t latency_cycles = 32;
   double accuracy = 0.75;
 
@@ -174,15 +157,7 @@ class my_prefetcher : public champsim::modules::prefetcher
   bool train(delta_entry& deltas, const history_entry& history, uint64_t block, time_point demand_time, duration latency);
   void learn(uint64_t block, uint64_t pc, time_point demand_time, duration latency);
   void update_feedback(time_point now);
-  double reliability(uint64_t pc, source predictor);
-  static bool needs_l1_probe(double confidence, double measured_accuracy);
-  static std::size_t fallback_budget(double pressure);
-  bool probe_ready(const buffered_request& target, time_point now);
-  time_point& probe_time(uint64_t pc, source predictor);
-  bool viable(const buffered_request& target);
-  double priority(const buffered_request& target);
-  void rank_buffer();
-  void reward(source predictor, bool useful, bool late = false, uint64_t origin_pc = 0);
+  void reward(source predictor, bool useful, bool late = false);
   void predict(uint64_t block, uint64_t pc, time_point now, bool use_deltas = true, bool use_stream = true);
   bool issue(buffered_request target, time_point now);
   void defer(buffered_request target);
